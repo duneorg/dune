@@ -603,17 +603,40 @@ export function createAuthRoutes(config: AuthRoutesConfig): AuthRouteHandlers {
       return new Response("Magic link not enabled", { status: 404 });
     }
 
+    // A plain HTML form (LoginForm, or a theme's own) is answered with a page,
+    // everything else with JSON as before.
+    const isForm = /^(application\/x-www-form-urlencoded|multipart\/form-data)\b/i.test(
+      req.headers.get("content-type") ?? "",
+    );
+    if (isForm) {
+      const csrf = checkSameOriginCsrf(req);
+      if (csrf) return csrf;
+    }
+
     // Rate limit by IP
     const ip = clientIp(req, { trustForwardedFor });
     if (!magicLinkLimiter.check(ip)) {
-      return rateLimitResponse(magicLinkLimiter.retryAfter(ip));
+      const retryAfter = magicLinkLimiter.retryAfter(ip);
+      if (!isForm) return rateLimitResponse(retryAfter);
+      return noticeResponse(
+        "Too many requests",
+        "Too many attempts. Please try again later.",
+        loginPath,
+        429,
+        { "Retry-After": String(Math.max(1, retryAfter)) },
+      );
     }
 
     let email: string;
+    let next: string;
     try {
-      const body = await req.json() as { email?: unknown };
+      const body: { email?: unknown; next?: unknown } = isForm
+        ? Object.fromEntries(await req.formData())
+        : await req.json();
       email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      next = sanitizeNext(typeof body.next === "string" ? body.next : "");
     } catch {
+      if (isForm) return loginErrorResponse("Invalid request", loginPath);
       return new Response(JSON.stringify({ error: "Invalid request body" }), {
         status: 400,
         headers: { "Content-Type": "application/json" },
@@ -621,6 +644,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): AuthRouteHandlers {
     }
 
     if (!isValidEmail(email)) {
+      if (isForm) return loginErrorResponse("Invalid email address", loginPath);
       return new Response(JSON.stringify({ error: "Invalid email address" }), {
         status: 400,
         headers: { "Content-Type": "application/json" },
@@ -629,7 +653,9 @@ export function createAuthRoutes(config: AuthRoutesConfig): AuthRouteHandlers {
 
     // Always return 200 — don't reveal whether email exists
     try {
-      const link = await createMagicLink(email, magicLinkSecret, siteUrl);
+      const url = new URL(await createMagicLink(email, magicLinkSecret, siteUrl));
+      if (next !== "/") url.searchParams.set("next", next);
+      const link = url.toString();
 
       if (sendEmail) {
         const text =
@@ -652,6 +678,14 @@ export function createAuthRoutes(config: AuthRoutesConfig): AuthRouteHandlers {
       });
     }
 
+    if (isForm) {
+      return noticeResponse(
+        "Check your email",
+        "If the address can receive mail, a login link is on its way.",
+        loginPath,
+        200,
+      );
+    }
     return new Response(JSON.stringify({ ok: true }), {
       headers: { "Content-Type": "application/json" },
     });
@@ -868,18 +902,31 @@ function magicEmailHtml(link: string): string {
 }
 
 function loginErrorResponse(message: string, loginPath: string): Response {
+  return noticeResponse("Login error", message, loginPath, 400);
+}
+
+/** A minimal page saying what happened, with a link back to the login page. */
+function noticeResponse(
+  title: string,
+  message: string,
+  loginPath: string,
+  status: number,
+  headers: Record<string, string> = {},
+): Response {
   const html = `<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Login error</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${
+    escHtml(title)
+  }</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:400px;margin:80px auto;padding:0 16px">
-<h1 style="font-size:1.5rem">Login error</h1>
+<h1 style="font-size:1.5rem">${escHtml(title)}</h1>
 <p>${escHtml(message)}</p>
-<p><a href="${escHtml(loginPath)}">Try again</a></p>
+<p><a href="${escHtml(loginPath)}">${status < 400 ? "Back to log in" : "Try again"}</a></p>
 </body>
 </html>`;
   return new Response(html, {
-    status: 400,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    status,
+    headers: { "Content-Type": "text/html; charset=utf-8", ...headers },
   });
 }
 
