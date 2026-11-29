@@ -15,7 +15,8 @@ import { App, staticFiles } from "fresh";
 import { captureHandlerSocketAddr, copySocketAddr } from "../security/rate-limit.ts";
 import type { BootstrapResult } from "./bootstrap.ts";
 import type { DuneAuthSystem } from "../auth/authz.ts";
-import { createEditorResolver, mayEditPage } from "../auth/editor.ts";
+import { createEditorResolver, createPluginEditorResolver, mayEditPage } from "../auth/editor.ts";
+import { checkEditingOrigin } from "../security/csrf.ts";
 import { mountPlugins } from "../plugins/loader.ts";
 import { mountDuneAuth } from "../auth/mount.ts";
 import { USER_HEADER } from "../auth/types.ts";
@@ -184,25 +185,8 @@ export function isIndexedInlineEditPath(
     pages.some((p) => p.sourcePath === sourcePath);
 }
 
-/**
- * Same-origin gate for `/api/inline-edit/*` requests that change something.
- * A browser's fetch sends `Origin`; a request without one passes only when the
- * browser vouches for it (`Sec-Fetch-Site: same-origin`). A non-browser client
- * holding a stolen cookie has neither.
- */
-export function assertInlineEditSameOrigin(req: Request): Response | null {
-  const method = req.method;
-  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return null;
-  const origin = req.headers.get("origin");
-  if (origin) {
-    try {
-      if (new URL(origin).host === new URL(req.url).host) return null;
-    } catch { /* fall through to deny */ }
-    return Response.json({ error: "Cross-origin request rejected" }, { status: 403 });
-  }
-  if (req.headers.get("sec-fetch-site") === "same-origin") return null;
-  return Response.json({ error: "Origin required" }, { status: 403 });
-}
+/** Same-origin gate for `/api/inline-edit/*` requests that change something. */
+export const assertInlineEditSameOrigin: (req: Request) => Response | null = checkEditingOrigin;
 
 // ── Factory ────────────────────────────────────────────────────────────────────
 
@@ -414,6 +398,7 @@ export async function createDuneApp(
   // after mountPlugins() so it can reuse the authz bundle bootstrap()/the
   // admin plugin already built (see mount.ts's own comment on this).
   let publicAuthz: DuneAuthSystem | null = null;
+  let siteAuth: Awaited<ReturnType<typeof mountDuneAuth>> | null = null;
   // The site login's authz system is known only once mountDuneAuth() has run, so the resolver reads it per request.
   const resolveEditor = createEditorResolver({
     capabilities: ctx.capabilities,
@@ -421,8 +406,19 @@ export async function createDuneApp(
     sessionAuthz: () => ctx.authz,
   });
   if (mountAuth && config.site.auth) {
-    publicAuthz = (await mountDuneAuth(app, ctx)).authz;
+    siteAuth = await mountDuneAuth(app, ctx);
+    publicAuthz = siteAuth.authz;
   }
+
+  // `runtime.resolveEditor()` for plugin routes. Those are registered before the
+  // site login's middleware, so they carry no site user: resolve it from the
+  // session cookie (or token) here, with the same reconciliation the middleware does.
+  ctx.pluginEditorResolver = createPluginEditorResolver({
+    capabilities: ctx.capabilities,
+    siteUser: (req) => siteAuth ? siteAuth.resolveUser(req) : null,
+    siteAuthz: () => publicAuthz ?? ctx.authz,
+    sessionAuthz: () => ctx.authz,
+  });
 
   // 6. Inline editing: the WebSocket and the plugin's HTTP routes. Core owns
   //    who may edit; the `editor.inline` provider owns what happens. They live

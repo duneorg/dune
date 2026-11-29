@@ -392,15 +392,11 @@ export async function mountDuneAuth(
   // of the user presenting a new token, bounded by the JWT TTL.
   const externalUserRoleFingerprints = new Map<string, string>();
 
-  app.use(async (fc) => {
-    // Build a clean header set with any externally-supplied header removed.
-    const cleanHeaders = new Headers(fc.req.headers);
-    cleanHeaders.delete(USER_HEADER);
-    const cleanReq = new Request(fc.req, { headers: cleanHeaders });
-    copySocketAddr(fc.req, cleanReq);
-
-    // Resolve the real user from the session cookie / JWT only.
-    const user = await authMiddleware.resolveUser(cleanReq);
+  // Resolve the real user from the session cookie / JWT only. Shared by the
+  // middleware below and by `resolveUser` in the return value, so both see the
+  // same reconciled permissions.
+  const resolveSiteUser = async (req: Request) => {
+    const user = await authMiddleware.resolveUser(req);
 
     // Reconcile polizy tuples for external-jwt users when their role set changes.
     // We compare a deterministic fingerprint of the JWT's roles claim against the
@@ -421,6 +417,17 @@ export async function mountDuneAuth(
         );
       }
     }
+    return user;
+  };
+
+  app.use(async (fc) => {
+    // Build a clean header set with any externally-supplied header removed.
+    const cleanHeaders = new Headers(fc.req.headers);
+    cleanHeaders.delete(USER_HEADER);
+    const cleanReq = new Request(fc.req, { headers: cleanHeaders });
+    copySocketAddr(fc.req, cleanReq);
+
+    const user = await resolveSiteUser(cleanReq);
 
     // Re-inject the resolved user so downstream handlers can call getUser(req).
     if (user) {
@@ -540,7 +547,7 @@ export async function mountDuneAuth(
   }
 
   return {
-    resolveUser: (req) => authMiddleware.resolveUser(req),
+    resolveUser: resolveSiteUser,
     authz: mountAuthz,
   };
 }

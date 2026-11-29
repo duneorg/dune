@@ -15,7 +15,8 @@ import type { CapabilityReader } from "../plugin-api/capabilities.ts";
 import type { EditorIdentity } from "../inline-edit/types.ts";
 import type { DuneAuthSystem } from "./authz.ts";
 import { RELATION_PROBE_ACTIONS, SITE_RESOURCE } from "./authz-schema.ts";
-import { getUser } from "./types.ts";
+import { getUser, type User } from "./types.ts";
+import { checkEditingOrigin } from "../security/csrf.ts";
 import type { GrantRelation } from "./role-grants.ts";
 import { hasSessionCookie } from "../cli/admin-bar-inject.ts";
 
@@ -37,6 +38,57 @@ export interface EditorResolverOptions {
   siteAuthz: () => DuneAuthSystem | undefined;
   /** The authz system bootstrap built; decides for `editor.session` users. */
   sessionAuthz: () => DuneAuthSystem | undefined;
+  /**
+   * The site login's user for a request. Default: `getUser(req)`, which needs
+   * the request to have passed the site auth middleware.
+   */
+  siteUser?: (req: Request) => User | null | Promise<User | null>;
+}
+
+/**
+ * What a plugin route learns about its caller (`runtime.resolveEditor()`): the
+ * editor and a permission check bound to the authz system that decided, or why
+ * there is none.
+ */
+export type PluginEditorResolution =
+  | {
+    ok: true;
+    editor: EditorIdentity;
+    /** `authz.check()` for this editor on the site, e.g. `can("pages.create")`. */
+    can(permission: string): Promise<boolean>;
+  }
+  | { ok: false; status: 401 | 403 };
+
+/**
+ * The resolver behind `runtime.resolveEditor()`. It applies the same decision as
+ * {@link createEditorResolver} and, because plugin routes use it to change
+ * content, refuses a mutating request that is not same-origin (403) before
+ * looking at any session.
+ */
+export function createPluginEditorResolver(
+  opts: EditorResolverOptions,
+): (req: Request) => Promise<PluginEditorResolution> {
+  const resolve = createEditorResolver(opts);
+  return async (req) => {
+    if (checkEditingOrigin(req)) return { ok: false, status: 403 };
+    const result = await resolve(req);
+    if (!result.ok) return result;
+    const { editor } = result;
+    return {
+      ok: true,
+      editor,
+      can: async (permission) => {
+        const authz = editor.source === "site" ? opts.siteAuthz() : opts.sessionAuthz();
+        if (!authz) return false;
+        return await authz.check({
+          who: { type: "user", id: editor.id },
+          // deno-lint-ignore no-explicit-any
+          canThey: permission as any,
+          onWhat: SITE_RESOURCE,
+        }).catch(() => false);
+      },
+    };
+  };
 }
 
 /** Display name of a user record: username, else name, else email, else id. */
@@ -76,7 +128,9 @@ async function editorRelation(
 /** Build the {@link EditorResolver} of a site. */
 export function createEditorResolver(opts: EditorResolverOptions): EditorResolver {
   return async (req) => {
-    const siteUser = getUser(req);
+    const siteUser = opts.siteUser
+      ? await Promise.resolve(opts.siteUser(req)).catch(() => null)
+      : getUser(req);
     if (siteUser) {
       const relation = await editorRelation(opts.siteAuthz(), siteUser.id);
       if (!relation) return { ok: false, status: 403 };

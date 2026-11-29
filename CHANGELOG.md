@@ -11,6 +11,10 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ## [Unreleased]
 
+### Added
+
+- **A plugin's routes can identify the editor (#176).** `runtime.resolveEditor(req)` answers for a plugin route what core already answers for the editing bar and inline editing: a site-login user or the `editor.session` user who holds `pages.update`, with `can()` for further permissions. Plugin public routes are registered before the site login, so until now they could recognise admin sessions only. Mutating requests that are not same-origin are refused (403).
+
 ### Fixed
 
 - **`dune ps` / `dune stop` find instances under a non-English locale (#174).** `ps` localises its start time (`Fr. 20 Nov. 00:05:31 2026` under `de_CH`), which the process-table parser rejected, so every server was invisible. The three `ps` calls that read start times now run with `LC_ALL=C`.

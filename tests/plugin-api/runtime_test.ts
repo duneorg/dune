@@ -47,6 +47,7 @@ Deno.test(
           "hooks",
           "jobs",
           "metrics",
+          "resolveEditor",
           "search",
           "sections",
           "storage",

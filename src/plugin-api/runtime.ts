@@ -26,6 +26,7 @@ import type { MetricsCollector } from "../metrics/mod.ts";
 import type { SubmissionManager } from "../forms/submissions.ts";
 import type { SectionRegistry } from "../sections/registry.ts";
 import type { DuneAuthSystem } from "../auth/authz.ts";
+import type { PluginEditorResolution } from "../auth/editor.ts";
 import type { JobScheduler } from "../jobs/mod.ts";
 import type { BootstrapResult } from "../runtime/bootstrap.ts";
 
@@ -55,6 +56,17 @@ export interface PluginRuntime {
   readonly sections: SectionRegistry;
   /** The authorisation system; absent when authz is not enabled. */
   readonly authz?: DuneAuthSystem;
+  /**
+   * Who is editing this request, for a plugin route that changes content: a site
+   * login user or the `editor.session` provider's user who holds `pages.update`.
+   * The same decision core makes for the editing bar and inline editing.
+   *
+   * `{ ok: false }` with 401 (nobody signed in) or 403 (not an editor, or a
+   * mutating request that is not same-origin). Check anything beyond
+   * `pages.update` with the result's `can()`. Only available while the site is
+   * served by `createDuneApp()`; otherwise, and during `mount()`, it answers 401.
+   */
+  resolveEditor(req: Request): Promise<PluginEditorResolution>;
   /**
    * The job scheduler of the serving process; `undefined` until `dune serve`
    * starts it, which happens after `mount()`. This is a getter: read
@@ -86,6 +98,9 @@ export function createPluginRuntime(boot: BootstrapResult): PluginRuntime {
     submissions: boot.submissions,
     sections: boot.sections,
     authz: boot.authz,
+    resolveEditor: (req: Request) =>
+      boot.pluginEditorResolver?.(req) ??
+        Promise.resolve({ ok: false, status: 401 } as const),
     get jobs() {
       return boot.jobScheduler;
     },
