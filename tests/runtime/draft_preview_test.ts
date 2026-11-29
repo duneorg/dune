@@ -274,6 +274,87 @@ Deno.test("drafts: language-prefixed routes", OPTS, async () => {
   );
 });
 
+const BILINGUAL = "debug: false\nlanguages:\n  supported: [en, de]\n  default: en\n";
+
+/** What a path serves: status, whether it is marked as a draft, and the heading. */
+async function served(req: Req, path: string, init?: RequestInit) {
+  const res = await req(path, init);
+  const noindex = res.headers.get("x-robots-tag") === "noindex";
+  const [status, body] = await text(res);
+  return [status, noindex, body.match(/<h1>(.*?)<\/h1>/)?.[1]];
+}
+
+Deno.test("drafts: a draft translation wins over the default-language fallback", OPTS, async () => {
+  await withSite(
+    (ids) => ({
+      "01.home/default.md": md("Home"),
+      "02.about/default.md": md("About"),
+      "02.about/default.de.md": md(
+        "Entwurf",
+        `published: false\ncreatedBy: ${ids.get("writer")}\n`,
+      ),
+    }),
+    async ({ req, as }) => {
+      for (const who of ["boss", "writer"]) {
+        const init = await as(who);
+        assertEquals(await served(req, "/de/about/", init), [200, true, "Entwurf"], who);
+        // The published default language is untouched.
+        assertEquals(await served(req, "/about/", init), [200, false, "About"], who);
+        const res = await req("/de/about", init);
+        assertEquals([res.status, res.headers.get("location")], [301, "/de/about/"]);
+        await res.body?.cancel();
+      }
+      // Whoever may not see the draft keeps the fallback.
+      for (const init of [undefined, await as("fan"), await as("other")]) {
+        assertEquals(await served(req, "/de/about/", init), [200, false, "About"]);
+      }
+      // What the transforms (the editing bar) are told about is the German draft.
+      const [, body] = await text(await req("/de/about/", await as("boss")));
+      assertStringIncludes(body, "<!--bar /about/ draft=true-->");
+    },
+    BILINGUAL,
+  );
+});
+
+Deno.test("drafts: a draft home page is served at / and /<lang>/", OPTS, async () => {
+  await withSite(
+    () => ({
+      "01.home/default.md": md("Home draft", "published: false\n"),
+      "01.home/default.de.md": md("Start Entwurf", "published: false\n"),
+    }),
+    async ({ req, as }) => {
+      const boss = await as("boss");
+      for (const [path, title] of [["/", "Home draft"], ["/de/", "Start Entwurf"]]) {
+        assertEquals(await served(req, path, boss), [200, true, title], path);
+        assertEquals((await text(await req(path)))[0], 404, path);
+      }
+      assertEquals(await served(req, "/de", boss), [200, true, "Start Entwurf"]);
+    },
+    BILINGUAL,
+  );
+  // Published home, draft translation: "/<lang>/" shows the editor the draft.
+  await withSite(
+    () => ({
+      "01.home/default.md": md("Home"),
+      "01.home/default.de.md": md("Start Entwurf", "published: false\n"),
+    }),
+    async ({ req, as }) => {
+      assertEquals(await served(req, "/de/", await as("boss")), [200, true, "Start Entwurf"]);
+      assertEquals(await served(req, "/de/"), [200, false, "Home"]);
+      assertEquals(await served(req, "/", await as("boss")), [200, false, "Home"]);
+    },
+    BILINGUAL,
+  );
+  // Single-language site.
+  await withSite(
+    () => ({ "01.home/default.md": md("Home draft", "published: false\n") }),
+    async ({ req, as }) => {
+      assertEquals(await served(req, "/", await as("boss")), [200, true, "Home draft"]);
+      assertEquals((await text(await req("/")))[0], 404);
+    },
+  );
+});
+
 Deno.test("drafts: inline editing reaches a draft", OPTS, async () => {
   await withSite(files, async ({ req, as }) => {
     const boss = await as("boss");

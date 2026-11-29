@@ -46,7 +46,8 @@ export interface RouteResolverOptions {
 export interface RouteResolver {
   resolve(pathname: string): RouteMatch | null;
   /**
-   * Look `pathname` up among the unpublished pages only. Never part of
+   * Look `pathname` up among the unpublished pages only, in the requested
+   * language only (no default-language fallback). Never part of
    * {@link RouteResolver.resolve}: the caller must have established that the
    * requester is an editor who may see the page it gets back.
    */
@@ -260,6 +261,12 @@ export function createRouteResolver(options: RouteResolverOptions): RouteResolve
       });
       const route = normalizeRoute(path);
       const find = (r: string) => draftMap.get(isMultilingual ? routeLangKey(r, lang) : r);
+      // "/" and "/{lang}/" are the home page, as in resolve().
+      if (route === "/") {
+        const home = normalizeRoute("/" + options.homeSlug);
+        const page = find(home) ?? find(home + "/");
+        if (page) return { type: "page", page };
+      }
       const direct = find(route);
       if (direct) return { type: "page", page: direct };
       const other = route.endsWith("/") && route.length > 1 ? route.slice(0, -1) : route + "/";

@@ -277,17 +277,21 @@ export function duneRoutes(
 
       let result = await engine.resolve(resolvePathname);
 
-      // An editor's request that finds nothing public may be asking for a draft.
+      // An editor's request that finds nothing public, or only the default
+      // language standing in for the requested one, may be asking for a draft.
       // Reading only: a draft's TSX handlers are not run for POST and friends.
+      const languages = engine.config.system.languages;
+      const isFallback = result.type === "page" && (languages?.supported?.length ?? 0) > 1 &&
+        result.page?.language !== splitLanguagePrefix(resolvePathname, languages).lang;
       if (
-        preview && result.type === "not-found" &&
+        preview && (result.type === "not-found" || isFallback) &&
         (req.method === "GET" || req.method === "HEAD")
       ) {
         const draft = engine.router.resolveDraft(resolvePathname);
         if (draft?.page && await preview.canView(draft.page)) {
           preview.served = draft.page;
           result = { type: "page", page: await engine.loadPage(draft.page.sourcePath) };
-        } else if (draft?.type === "redirect" && draft.redirectTo) {
+        } else if (result.type === "not-found" && draft?.type === "redirect" && draft.redirectTo) {
           const slash = engine.router.resolveDraft(draft.redirectTo);
           if (slash?.page && await preview.canView(slash.page)) {
             result = { type: "redirect", redirectTo: draft.redirectTo };
