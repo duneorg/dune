@@ -2,9 +2,9 @@
 /**
  * LoginForm — server-rendered component (no island needed).
  *
- * Renders a login form that POSTs to /auth/login. Shows OAuth provider buttons
- * for configured providers (github, google, discord) and optionally a magic
- * link email input when "magic" is in providers.
+ * Shows OAuth provider buttons for configured providers (github, google,
+ * discord) and, when "magic" is in providers, an email form that POSTs to
+ * /auth/magic/send. It has no password fields.
  */
 
 import type { JSX } from "preact";
@@ -13,7 +13,7 @@ import type { JSX } from "preact";
 export interface LoginFormProps {
   /** OAuth providers to show as buttons. Supported: "github" | "google" | "discord" | "magic" */
   providers?: string[];
-  /** Redirect target after login (pre-filled from URL query param). */
+  /** Redirect target after a magic-link login. OAuth logins currently end on `/`. */
   redirectTo?: string;
   className?: string;
 }
@@ -30,7 +30,7 @@ const PROVIDER_HREFS: Record<string, string> = {
   discord: "/auth/discord",
 };
 
-/** Server-rendered login form that POSTs to /auth/login, with optional OAuth/magic-link buttons. */
+/** Server-rendered login form: OAuth buttons and an optional magic-link email form. */
 export default function LoginForm({
   providers = [],
   redirectTo,
@@ -76,7 +76,7 @@ export default function LoginForm({
         <form
           class="dune-login-form__magic"
           method="POST"
-          action={`/auth/magic${redirectParam}`}
+          action="/auth/magic/send"
         >
           {redirectTo && <input type="hidden" name="next" value={redirectTo} />}
           <label class="dune-login-form__label" for="dune-magic-email">
