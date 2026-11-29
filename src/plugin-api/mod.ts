@@ -36,4 +36,5 @@ export { adminPrefixOf, capabilityKey, createCapabilityRegistry } from "./capabi
 export type { CapabilityRegistry } from "./capabilities.ts";
 export type { PluginApp, PluginRouteContext, PluginRouteHandler } from "./app.ts";
 export type { PluginRuntime } from "./runtime.ts";
+export type { PluginEditorResolution } from "../auth/editor.ts";
 export { type DuneErrorCode, isDuneError } from "./errors.ts";

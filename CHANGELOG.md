@@ -11,6 +11,10 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ## [Unreleased]
 
+### Added
+
+- **A plugin's routes can identify the editor (#176).** `runtime.resolveEditor(req)` answers for a plugin route what core already answers for the editing bar and inline editing: a site-login user or the `editor.session` user who holds `pages.update`, with `can()` for further permissions. Plugin public routes are registered before the site login, so until now they could recognise admin sessions only. Mutating requests that are not same-origin are refused (403).
+
 ### Fixed
 
 - **`LoginForm`'s magic-link form works (#179).** It posted to `/auth/magic`, which has no POST route, and the send route read only JSON. The form now posts to `/auth/magic/send`, which also accepts a same-origin form post and answers it with a page. `next` (the component's `redirectTo`) is carried into the emailed link. JSON requests are answered as before.

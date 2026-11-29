@@ -149,6 +149,10 @@ export interface BootstrapResult {
   authz?: DuneAuthSystem;
   /** Paired adapter for the authz system above — needed for hasTuple / bootstrap. */
   authzAdapter?: AuthzLocalAdapter | AuthzDbAdapter;
+  /** Behind `runtime.resolveEditor()`; set by `createDuneApp()` once the site login is mounted. */
+  pluginEditorResolver?: (
+    req: Request,
+  ) => Promise<import("../auth/editor.ts").PluginEditorResolution>;
   /**
    * This site's actual polizy schema — Dune's built-in actions plus
    * whatever any registered plugin contributed via `DunePlugin.authzActions`.
