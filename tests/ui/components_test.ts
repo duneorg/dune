@@ -49,14 +49,14 @@ Deno.test("LoginForm: renders magic link email input when magic in providers", (
   const html = render(h(LoginForm, { providers: ["magic"] }));
   assertStringIncludes(html, 'type="email"');
   assertStringIncludes(html, 'name="email"');
-  assertStringIncludes(html, 'action="/auth/magic"');
+  assertStringIncludes(html, 'action="/auth/magic/send"');
 });
 
 Deno.test("LoginForm: magic input not rendered when magic not in providers", () => {
   const html = render(h(LoginForm, { providers: ["github"] }));
   // Should not contain an email input
   assertEquals(html.includes('type="email"'), false);
-  assertEquals(html.includes('action="/auth/magic"'), false);
+  assertEquals(html.includes('action="/auth/magic/send"'), false);
 });
 
 Deno.test("LoginForm: renders magic link alongside oauth providers", () => {
@@ -70,9 +70,9 @@ Deno.test("LoginForm: appends redirectTo param to oauth provider href", () => {
   assertStringIncludes(html, "/auth/github?next=%2Fdashboard");
 });
 
-Deno.test("LoginForm: appends redirectTo param to magic link action", () => {
+Deno.test("LoginForm: posts redirectTo with the magic link form", () => {
   const html = render(h(LoginForm, { providers: ["magic"], redirectTo: "/profile" }));
-  assertStringIncludes(html, "/auth/magic?next=%2Fprofile");
+  assertStringIncludes(html, 'name="next" value="/profile"');
 });
 
 Deno.test("LoginForm: renders with no providers", () => {
