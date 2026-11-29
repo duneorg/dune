@@ -571,7 +571,14 @@ export interface ResponseTransformContext {
    * Content page matching the current URL, or null for non-content routes
    * (admin paths, API paths, plugin routes, theme static assets, etc.).
    */
-  page: { sourcePath: string; route: string; title: string | null; template: string } | null;
+  page: {
+    sourcePath: string;
+    route: string;
+    title: string | null;
+    template: string;
+    /** Set when the page is unpublished and shown to an editor as a draft. */
+    draft?: boolean;
+  } | null;
   /**
    * What plugins provide, as `MountApi.capabilities` offers it: the slots
    * (`get("admin.prefix")`, `get("editor.session")`) and any extension point a

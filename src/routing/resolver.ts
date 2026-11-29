@@ -12,6 +12,7 @@
  * loading happens here. That's the page loader's job.
  */
 
+import { isDraft } from "./draft-preview.ts";
 import type { SiteConfig } from "../config/types.ts";
 import type { PageIndex, PageTranslation } from "../content/types.ts";
 import { effectiveOrder } from "../content/path-utils.ts";
@@ -44,6 +45,13 @@ export interface RouteResolverOptions {
 /** Maps URL pathnames to page indexes. Obtain via {@link createRouteResolver}. */
 export interface RouteResolver {
   resolve(pathname: string): RouteMatch | null;
+  /**
+   * Look `pathname` up among the unpublished pages only, in the requested
+   * language only (no default-language fallback). Never part of
+   * {@link RouteResolver.resolve}: the caller must have established that the
+   * requester is an editor who may see the page it gets back.
+   */
+  resolveDraft(pathname: string): RouteMatch | null;
   findBySourcePath(sourcePath: string): PageIndex | undefined;
   getNavigation(lang?: string): PageIndex[];
   getTopNavigation(lang?: string): PageIndex[];
@@ -104,6 +112,18 @@ export function createRouteResolver(options: RouteResolverOptions): RouteResolve
     }
     return undefined;
   }
+
+  // Unpublished pages, kept apart so that no public lookup can reach them.
+  const draftMap = new Map<string, PageIndex>();
+  function indexDrafts(pages: PageIndex[]): void {
+    draftMap.clear();
+    for (const page of pages) {
+      if (!page.routable || !isDraft(page)) continue;
+      const route = normalizeRoute(page.route);
+      draftMap.set(isMultilingual ? routeLangKey(route, page.language) : route, page);
+    }
+  }
+  indexDrafts(options.pages);
 
   // Index all pages by route (and route+lang when multilingual)
   for (const page of options.pages) {
@@ -234,6 +254,30 @@ export function createRouteResolver(options: RouteResolverOptions): RouteResolve
       return null;
     },
 
+    resolveDraft(pathname: string): RouteMatch | null {
+      const { lang, path } = splitLanguagePrefix(normalizeRoute(pathname), {
+        supported: supportedLangs,
+        default: defaultLang,
+      });
+      const route = normalizeRoute(path);
+      const find = (r: string) => draftMap.get(isMultilingual ? routeLangKey(r, lang) : r);
+      // "/" and "/{lang}/" are the home page, as in resolve().
+      if (route === "/") {
+        const home = normalizeRoute("/" + options.homeSlug);
+        const page = find(home) ?? find(home + "/");
+        if (page) return { type: "page", page };
+      }
+      const direct = find(route);
+      if (direct) return { type: "page", page: direct };
+      const other = route.endsWith("/") && route.length > 1 ? route.slice(0, -1) : route + "/";
+      const match = find(other);
+      if (!match) return null;
+      const redirectTo = isMultilingual && lang !== defaultLang
+        ? "/" + lang + match.route
+        : match.route;
+      return { type: "redirect", redirectTo };
+    },
+
     /**
      * Find a page by its source path (for internal lookups).
      */
@@ -299,6 +343,7 @@ export function createRouteResolver(options: RouteResolverOptions): RouteResolve
       }
       routeMap.clear();
       aliasMap.clear();
+      indexDrafts(pages);
       for (const page of pages) {
         if (!page.routable || !page.published) continue;
         if (page.status && page.status !== "published") continue;

@@ -36,6 +36,7 @@ import { handleFlexRoute } from "./flex-handler.ts";
 import { renderErrorPage } from "./error-page.ts";
 import { handleTsxPage } from "./tsx-handler.ts";
 import { handleMarkdownPage } from "./content-handler.ts";
+import type { DraftPreview } from "./draft-preview.ts";
 import { resolveTemplateVNode } from "../themes/resolve-template.ts";
 import { splitLanguagePrefix } from "./resolver.ts";
 
@@ -55,6 +56,7 @@ export interface DuneRoutes {
   contentHandler(
     req: Request,
     renderJsx: (jsx: unknown, status?: number) => Response | Promise<Response>,
+    preview?: DraftPreview,
   ): Promise<Response>;
 }
 
@@ -139,6 +141,7 @@ export function duneRoutes(
     contentHandler: async (
       req: Request,
       renderJsx: (jsx: unknown, status?: number) => Response | Promise<Response>,
+      preview?: DraftPreview,
     ): Promise<Response> => {
       const url = new URL(req.url);
       const reqLog = logger.child({ requestId: generateRequestId(), pathname: url.pathname });
@@ -272,7 +275,29 @@ export function duneRoutes(
       const resolvePathname = pageSegmentMatch ? pageSegmentMatch[1] : url.pathname;
       // ─────────────────────────────────────────────────────────────────────
 
-      const result = await engine.resolve(resolvePathname);
+      let result = await engine.resolve(resolvePathname);
+
+      // An editor's request that finds nothing public, or only the default
+      // language standing in for the requested one, may be asking for a draft.
+      // Reading only: a draft's TSX handlers are not run for POST and friends.
+      const languages = engine.config.system.languages;
+      const isFallback = result.type === "page" && (languages?.supported?.length ?? 0) > 1 &&
+        result.page?.language !== splitLanguagePrefix(resolvePathname, languages).lang;
+      if (
+        preview && (result.type === "not-found" || isFallback) &&
+        (req.method === "GET" || req.method === "HEAD")
+      ) {
+        const draft = engine.router.resolveDraft(resolvePathname);
+        if (draft?.page && await preview.canView(draft.page)) {
+          preview.served = draft.page;
+          result = { type: "page", page: await engine.loadPage(draft.page.sourcePath) };
+        } else if (result.type === "not-found" && draft?.type === "redirect" && draft.redirectTo) {
+          const slash = engine.router.resolveDraft(draft.redirectTo);
+          if (slash?.page && await preview.canView(slash.page)) {
+            result = { type: "redirect", redirectTo: draft.redirectTo };
+          }
+        }
+      }
 
       // Redirects
       // redirectTo is always site-relative (from resolver.ts / site.yaml
@@ -331,6 +356,7 @@ export function duneRoutes(
           contentApi,
           req,
           hooks,
+          preview,
         ),
       );
     },

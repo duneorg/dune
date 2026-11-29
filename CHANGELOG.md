@@ -13,6 +13,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Added
 
+- **Editors see unpublished pages on the site and can edit them inline (#178).** A signed-in editor (authors: their own pages) opens a draft at its normal address, with the editing bar; a page's own `collection:` includes the drafts they may see (`published: false`, so a theme can mark them). Draft responses are `private, no-store` and `noindex`; only GET and HEAD reach a draft. Visitors still get 404, and sitemap, feeds, search, navigation, taxonomy, APIs, the page cache and static builds are unchanged. A template that memoises its own page lists in module scope should note that an editor's request can now carry drafts. Response transforms learn `page.draft`. This includes an unpublished home page at `/` and `/<lang>/`, and an unpublished translation, which an editor who may see it gets instead of the default-language page that visitors are shown.
 - **A plugin's routes can identify the editor (#176).** `runtime.resolveEditor(req)` answers for a plugin route what core already answers for the editing bar and inline editing: a site-login user or the `editor.session` user who holds `pages.update`, with `can()` for further permissions. Plugin public routes are registered before the site login, so until now they could recognise admin sessions only. Mutating requests that are not same-origin are refused (403).
 
 ### Fixed
