@@ -13,6 +13,7 @@ import { directionOf } from "../i18n/rtl.ts";
 import { createTranslator } from "../i18n/translate.ts";
 import { rewriteInternalLinks } from "./link-rewriter.ts";
 import { resolveCollectionForPage, resolveCollectionsForPage } from "./collection-resolver.ts";
+import type { DraftPreview } from "./draft-preview.ts";
 import { resolveThemeConfig } from "./theme-config-resolver.ts";
 import { resolveTemplateVNode } from "../themes/resolve-template.ts";
 import { dataOutputBody, outputSecurityHeaders } from "../themes/output.ts";
@@ -42,6 +43,7 @@ export async function handleMarkdownPage(
   contentApi?: ContentApi,
   req?: Request,
   hooks?: HookRegistry,
+  preview?: DraftPreview,
 ): Promise<Response> {
   const templateName = engine.themes.resolveTemplateName(page) ?? "default";
   const template = await engine.themes.loadTemplate(templateName);
@@ -127,10 +129,10 @@ export async function handleMarkdownPage(
   const htmlContent = h("div", { dangerouslySetInnerHTML: { __html: html } });
 
   let collection = collections
-    ? await resolveCollectionForPage(page, collections, engine, requestedPage)
+    ? await resolveCollectionForPage(page, collections, engine, requestedPage, preview)
     : undefined;
   const collectionsMap = collections
-    ? await resolveCollectionsForPage(page, collections, engine, requestedPage)
+    ? await resolveCollectionsForPage(page, collections, engine, requestedPage, preview)
     : undefined;
   if (hooks && req && collection) {
     const resolved = await hooks.fire("onCollectionResolved", { req, collection });

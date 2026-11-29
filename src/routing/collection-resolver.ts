@@ -1,18 +1,21 @@
 import type { Collection, Page } from "../content/types.ts";
 import type { CollectionEngine } from "../collections/engine.ts";
 import type { DuneEngine } from "../core/engine.ts";
+import type { DraftPreview } from "./draft-preview.ts";
 
 /**
  * Load and enrich the collection declared on a page's frontmatter.
  * Returns undefined if the page has no collection, the page index is not
  * found, or the collection fails to resolve.
  * @param requestedPage 1-based page number from the route's /page:N segment.
+ * @param preview An editor's request: the collection includes the drafts they may see.
  */
 export async function resolveCollectionForPage(
   page: Page,
   collections: CollectionEngine,
   engine: DuneEngine,
   requestedPage = 1,
+  preview?: DraftPreview,
 ): Promise<Collection | undefined> {
   if (!page.frontmatter.collection) return undefined;
   return await resolveDefinition(
@@ -21,6 +24,7 @@ export async function resolveCollectionForPage(
     collections,
     engine,
     requestedPage,
+    preview,
   );
 }
 
@@ -36,6 +40,7 @@ export async function resolveCollectionsForPage(
   collections: CollectionEngine,
   engine: DuneEngine,
   requestedPage = 1,
+  preview?: DraftPreview,
 ): Promise<Record<string, Collection> | undefined> {
   const defs = page.frontmatter.collections;
   if (!defs || typeof defs !== "object" || Array.isArray(defs)) return undefined;
@@ -49,6 +54,7 @@ export async function resolveCollectionsForPage(
       collections,
       engine,
       requestedPage,
+      preview,
     );
     if (collection) resolved[name] = collection;
   }
@@ -61,6 +67,7 @@ async function resolveDefinition(
   collections: CollectionEngine,
   engine: DuneEngine,
   requestedPage = 1,
+  preview?: DraftPreview,
 ): Promise<Collection | undefined> {
   const pageIndex = engine.pages.find((p) => p.sourcePath === page.sourcePath);
   if (!pageIndex) return undefined;
@@ -70,6 +77,7 @@ async function resolveDefinition(
     pageIndex,
     page.frontmatter as Record<string, unknown>,
     requestedPage,
+    preview ? { includeDraft: (p) => preview.canView(p) } : undefined,
   );
   if (!collection) return undefined;
 

@@ -53,6 +53,8 @@ const EMPTY_CAPABILITIES: CapabilityReader = {
 type ResolvedRoute = {
   type: "page" | "redirect";
   page?: Pick<PageIndex, "route" | "sourcePath" | "title" | "language" | "template">;
+  /** The page is a draft served to an editor. */
+  draft?: boolean;
 } | null;
 
 /** Options for {@link runPluginResponseTransforms}. */
@@ -160,6 +162,7 @@ export async function runPluginResponseTransforms(
           route: matchedPage.route,
           title: matchedPage.title ?? null,
           template: matchedPage.template,
+          ...(match?.draft ? { draft: true } : {}),
         }
         : null,
       capabilities,

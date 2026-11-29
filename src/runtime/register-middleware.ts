@@ -19,6 +19,8 @@ import { scrubMarkersFromResponse } from "../cli/marker-scrub.ts";
 import { isBareResponse } from "../routing/bare-response.ts";
 import { hasSessionCookie } from "../cli/admin-bar-inject.ts";
 import type { EditorResolver } from "../auth/editor.ts";
+import { createDraftPreview, type DraftPreview } from "../routing/draft-preview.ts";
+import type { PageIndex } from "../content/types.ts";
 import { getUser } from "../auth/types.ts";
 import { runPluginResponseTransforms } from "../cli/response-transforms.ts";
 import { buildCacheControl, computeEtag, etagMatches, resolvePolicy } from "../cache/mod.ts";
@@ -28,7 +30,7 @@ import { canAccessIndexEntry, findPageForMediaUrl } from "../auth/gating.ts";
 type RenderJsx = (jsx: unknown, status?: number) => Promise<Response>;
 
 interface DuneRoutes {
-  contentHandler(req: Request, render: RenderJsx): Promise<Response>;
+  contentHandler(req: Request, render: RenderJsx, preview?: DraftPreview): Promise<Response>;
 }
 
 export interface ContentMiddlewareOptions {
@@ -55,6 +57,13 @@ function makeRenderJsx(
     if (statusCode === 200) return res;
     return new Response(res.body, { status: statusCode, headers: res.headers });
   };
+}
+
+/** Keep a draft out of search indexes, whoever ends up holding the response. */
+function noIndex(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("X-Robots-Tag", "noindex");
+  return new Response(response.body, { status: response.status, headers });
 }
 
 /** Truncate and strip control characters before writing to a log. Prevents CRLF injection (LOW-4). */
@@ -94,6 +103,19 @@ export function registerContentCatchAll(
   // `editor.session` capability; with none, every visitor is anonymous here.
   const getAdminAuth = () => ctx.capabilities.get("editor.session") ?? null;
 
+  // The request's editor preview, when it carries a session and that session may
+  // edit. `resolve` is the (memoised) editor decision for this request.
+  const draftPreview = async (
+    req: Request,
+    resolve: EditorResolver,
+  ): Promise<DraftPreview | undefined> => {
+    const resolved = await resolve(req);
+    if (!resolved.ok) return undefined;
+    return createDraftPreview(resolved.editor, async (sourcePath) => {
+      return (await engine.loadPage(sourcePath)).frontmatter as Record<string, unknown>;
+    });
+  };
+
   // Plugin response transforms (admin bar and friends) for a content response.
   // A bare response (template `output` mode) is not an HTML document, so only
   // editing markers are scrubbed — never the plugin pass, which assumes a page.
@@ -101,14 +123,17 @@ export function registerContentCatchAll(
     req: Request,
     response: Response,
     bare: boolean,
+    editor: EditorResolver,
+    draft: PageIndex | null | undefined,
   ): Promise<Response> =>
     bare ? scrubMarkersFromResponse(response) : runPluginResponseTransforms({
       req,
       response,
       plugins: hooks.plugins(),
-      resolveEditor,
+      resolveEditor: editor,
       actionToRelations: authzSchema.actionToRelations as Record<string, readonly string[]>,
-      resolve: engine.router.resolve,
+      // A draft is not in the public router: transforms get the page that was rendered.
+      resolve: draft ? () => ({ type: "page", page: draft, draft: true }) : engine.router.resolve,
       config,
       adminPrefix: adminPrefix(),
       capabilities: ctx.capabilities,
@@ -196,19 +221,25 @@ export function registerContentCatchAll(
         fc.render(vnode as Parameters<typeof fc.render>[0])
       );
 
+      // Signed-in requests bypass the shared page cache: an editor's response
+      // includes the injected bar and drafts, and must never be stored
+      // anonymously. That covers the `editor.session` provider's cookies and
+      // anyone signed in through the site login.
+      const adminAuth = getAdminAuth();
+      const bypassPageCache = getUser(req) !== null ||
+        (adminAuth ? hasSessionCookie(req, adminAuth.sessionCookies) : false);
+
+      // One editor decision per request, shared by draft preview and transforms.
+      // Only a signed-in request can get a preview, so anonymous traffic pays nothing.
+      let decision: ReturnType<EditorResolver> | undefined;
+      const editorOnce: EditorResolver = (r) => decision ??= resolveEditor(r);
+      const preview = bypassPageCache ? await draftPreview(req, editorOnce) : undefined;
+
       if (!dev) {
         const pageIndex = engine.pages.find((p) => p.route === url.pathname);
         const etag = pageIndex ? await computeEtag(pageIndex, transformFingerprint) : null;
         const policy = resolvePolicy(url.pathname, cacheRules, cacheDefaults);
         const ccValue = buildCacheControl(policy);
-
-        // Signed-in requests bypass the shared page cache: an editor's response
-        // includes the injected bar and must never be stored anonymously. That
-        // covers the `editor.session` provider's cookies and anyone signed in
-        // through the site login (the bar also shows for site users who may edit).
-        const adminAuth = getAdminAuth();
-        const bypassPageCache = getUser(req) !== null ||
-          (adminAuth ? hasSessionCookie(req, adminAuth.sessionCookies) : false);
 
         // Role-gated pages must never enter the shared page cache. The cache is
         // keyed by pathname only and is not partitioned by authorization, so a
@@ -276,7 +307,7 @@ export function registerContentCatchAll(
           return response;
         }
 
-        response = await routes.contentHandler(req, renderJsx);
+        response = await routes.contentHandler(req, renderJsx, preview);
         // A template with an `output` mode (fragment/json/xml/text) is not an HTML
         // document: skip the document-oriented steps (feed links, plugin transforms
         // such as the admin bar, RTL `dir`). Editing markers are still scrubbed.
@@ -284,7 +315,8 @@ export function registerContentCatchAll(
         if (feedEnabled && !bare) response = injectFeedLinks(siteName, response);
 
         // Plugin response transforms (e.g. admin bar injection) — must run before caching.
-        response = await transformContentResponse(req, response, bare);
+        response = await transformContentResponse(req, response, bare, editorOnce, preview?.served);
+        if (preview?.served) response = noIndex(response);
 
         // RTL direction injection
         const rtlSupportedLangs = config.system.languages?.supported ?? [];
@@ -338,7 +370,7 @@ export function registerContentCatchAll(
         response = await maybeCompress(req, withSecurityHeaders(response));
       } else {
         // Dev mode: no cache, inject live reload + feed links
-        response = await routes.contentHandler(req, renderJsx);
+        response = await routes.contentHandler(req, renderJsx, preview);
         const bare = isBareResponse(response);
         if (response.status === 200) {
           const h = new Headers(response.headers);
@@ -347,7 +379,8 @@ export function registerContentCatchAll(
         }
         if (feedEnabled && !bare) response = injectFeedLinks(siteName, response);
 
-        response = await transformContentResponse(req, response, bare);
+        response = await transformContentResponse(req, response, bare, editorOnce, preview?.served);
+        if (preview?.served) response = noIndex(response);
 
         const devSupportedLangs = config.system.languages?.supported ?? [];
         const devUrlSegments = url.pathname.split("/");

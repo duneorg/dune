@@ -61,6 +61,15 @@ export interface CollectionEngineOptions {
   siteRegistry?: Map<string, CollectionEngine>;
 }
 
+/** Per-request options of {@link CollectionEngine.resolve}. */
+export interface CollectionResolveOptions {
+  /**
+   * Which unpublished pages to include, for an editor's request. Without it a
+   * collection holds published pages only. The result belongs to that request.
+   */
+  includeDraft?: (page: PageIndex) => Promise<boolean>;
+}
+
 /** Resolves declarative page queries into {@link Collection} objects. Obtain via {@link createCollectionEngine}. */
 export interface CollectionEngine {
   /**
@@ -75,6 +84,7 @@ export interface CollectionEngine {
     contextPage: PageIndex,
     contextFrontmatter?: Record<string, unknown>,
     requestedPage?: number,
+    options?: CollectionResolveOptions,
   ): Promise<Collection>;
 
   /**
@@ -429,10 +439,11 @@ export function createCollectionEngine(
     definition: CollectionDefinition,
     overrideLoadPage?: (sourcePath: string) => Promise<Page>,
     requestedPage = 1,
+    drafts?: ReadonlySet<PageIndex>,
   ): Collection {
     const pageLoader = overrideLoadPage ?? loadPage;
     // Apply default published filter
-    let items = allItems.filter((p) => p.published);
+    let items = allItems.filter((p) => p.published || drafts?.has(p));
 
     // Apply user filters
     items = applyFilter(items, definition.filter);
@@ -506,6 +517,7 @@ export function createCollectionEngine(
       contextPage: PageIndex,
       contextFrontmatter?: Record<string, unknown>,
       requestedPage = 1,
+      options?: CollectionResolveOptions,
     ): Promise<Collection> {
       if ("@flex" in definition.items) {
         return resolveFlexSource(
@@ -515,7 +527,14 @@ export function createCollectionEngine(
         );
       }
       const sourceItems = resolveSource(definition.items, contextPage, contextFrontmatter);
-      return buildCollection(sourceItems, definition, undefined, requestedPage);
+      let drafts: Set<PageIndex> | undefined;
+      if (options?.includeDraft) {
+        drafts = new Set();
+        for (const item of sourceItems) {
+          if (!item.published && await options.includeDraft(item)) drafts.add(item);
+        }
+      }
+      return buildCollection(sourceItems, definition, undefined, requestedPage, drafts);
     },
 
     async query(definition: CollectionDefinition, requestedPage = 1): Promise<Collection> {
