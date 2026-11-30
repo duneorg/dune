@@ -9,7 +9,34 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
-## [Unreleased]
+## [0.37.2] — 2026-11-30
+
+### Upgrading from 0.37.1
+
+Check these before upgrading an existing site.
+
+**Files next to content** (`/content-media/`, page addresses and static builds)
+
+- Media of unpublished pages is hidden from visitors, answering 404. This covers files in a `published: false` folder used to hold shared files, and the files of a modular section whose parent is unpublished. A signed-in editor who may view the draft still gets them (authors: pages they created).
+- Only [media file types](https://getdune.org/docs/content/media) are served, on every route. List further extensions in `system.content.extra_media_types`; page sources, YAML, code, configuration and key files cannot be added.
+- Newly listed types, `.txt` and office documents among them, are reachable at the page's address. Check what your content folders hold.
+- A file that no page owns follows `site.auth.default_roles` on page addresses too.
+- A symlink that leads outside the content directory is no longer served.
+- A static build leaves out role-gated media, and media of unpublished pages unless drafts are being built.
+
+**Scheduled jobs**
+
+- A multisite install now runs jobs and scheduled publish / unpublish / archive actions. Overdue actions run shortly after the first start.
+- `*/n` in day-of-month and month now counts from 1, and a weekday range may end on Sunday. See the entries under Fixed.
+
+**Plugins and code**
+
+- Code that implements or mocks `DuneEngine` must add `resolveMedia()`.
+- A plugin pinning `@dune/plugin-api` 2.0.0 needs this release.
+
+### Security
+
+- **Files next to content follow their page.** Every route that serves or copies them now uses one set of file rules and one access check, covering publication state and role gates.
 
 ### Changed
 
