@@ -7,7 +7,7 @@
  *
  * The following are **frozen** as of v0.6.0 and will not change before v1.0:
  *
- * - `PLUGIN_API_VERSION` — runtime version constant
+ * - `PLUGIN_API_VERSION` — runtime version constant (deprecated)
  * - `DunePlugin` interface (defined in `@dune/core`)
  * - `HookEvent` union (additive only — new events may be added in minor versions)
  * - `HookContext` interface
@@ -55,28 +55,20 @@
  * - Site administrators should only install plugins from sources they
  *   review or trust the same way they trust their own code.
  *
- * @example
- * ```ts
- * import { PLUGIN_API_VERSION } from "@dune/core/plugins";
- * if (PLUGIN_API_VERSION !== "0.7") console.warn("Unexpected API version");
- * ```
- *
  * @since 0.6.0
  */
 
 import denoJson from "../../deno.json" with { type: "json" };
 
 /**
- * Current plugin API version.
+ * The major.minor of the `@dune/plugin-api` version this core implements. A test
+ * keeps it equal to the version core pins for its contract tests.
  *
- * Plugin authors should check this at load time and warn (not error) if it
- * doesn't match the version they were written against. The minor component
- * may advance when new hook events are added; the major component advances
- * only on breaking changes.
- *
+ * @deprecated A plugin states the core it needs with `DunePlugin.requiresCore`.
+ * Removal in 1.0.
  * @since 0.3.0
  */
-export const PLUGIN_API_VERSION = "0.7";
+export const PLUGIN_API_VERSION = "2.0";
 
 /**
  * The version of this loaded `@dune/core` module instance.

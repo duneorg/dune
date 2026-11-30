@@ -15,6 +15,8 @@ import {
   generateSchema,
   generateTheme,
 } from "../../src/cli/generate.ts";
+import { pluginCreateCommand } from "../../src/cli/plugin.ts";
+import { PLUGIN_API_SPECIFIER } from "../../src/cli/plugin-api-pin.ts";
 import { createStorage } from "../../src/storage/mod.ts";
 import { loadForm } from "../../src/forms/loader.ts";
 
@@ -82,6 +84,18 @@ Deno.test("generate:plugin creates plugins/{name}/index.ts", async () => {
     assertStringIncludes(content, "hooks: {");
     assertStringIncludes(content, "onSearchEngineCreate");
     assertStringIncludes(content, "export default plugin");
+    assertStringIncludes(content, `"${PLUGIN_API_SPECIFIER}"`);
+    assertStringIncludes(content, "requiresCore: MIN_CORE_VERSION,");
+  });
+});
+
+Deno.test("plugin:create pins plugin-api to an exact version", async () => {
+  await withTempSite(async (root) => {
+    await pluginCreateCommand(root, "my-plugin");
+
+    const content = await readFile(join(root, "plugins", "my-plugin", "mod.ts"));
+    assertStringIncludes(content, `"${PLUGIN_API_SPECIFIER}"`);
+    assertStringIncludes(content, "requiresCore: MIN_CORE_VERSION,");
   });
 });
 
