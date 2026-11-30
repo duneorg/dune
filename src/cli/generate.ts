@@ -97,7 +97,9 @@ export async function generatePlugin(
   const outPath = join(root, "plugins", slug, "index.ts");
   await guardCollision(outPath, root, opts.force ?? false);
 
-  const content = `import type { DunePlugin } from "jsr:@dune/plugin-api@^1.2.0";
+  const content = `// An exact version, not a range: what the package says about the core it needs
+// then matches what this plugin was built against. Raise it to use something newer.
+import type { DunePlugin } from "jsr:@dune/plugin-api@1.3.0";
 
 const plugin: DunePlugin = {
   name: "${slug}",

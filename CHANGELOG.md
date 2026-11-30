@@ -11,6 +11,10 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ## [Unreleased]
 
+### Changed
+
+- **`plugin:create` and `generate:plugin` pin `@dune/plugin-api` to an exact version (#183).** A constant the package exports about core then has the value of the version the plugin was built against, not of whichever one gets installed.
+
 ### Added
 
 - **Editors see unpublished pages on the site and can edit them inline (#178).** A signed-in editor (authors: their own pages) opens a draft at its normal address, with the editing bar; a page's own `collection:` includes the drafts they may see (`published: false`, so a theme can mark them). Draft responses are `private, no-store` and `noindex`; only GET and HEAD reach a draft. Visitors still get 404, and sitemap, feeds, search, navigation, taxonomy, APIs, the page cache and static builds are unchanged. A template that memoises its own page lists in module scope should note that an editor's request can now carry drafts. Response transforms learn `page.draft`. This includes an unpublished home page at `/` and `/<lang>/`, and an unpublished translation, which an editor who may see it gets instead of the default-language page that visitors are shown.

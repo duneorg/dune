@@ -458,7 +458,9 @@ export async function pluginCreateCommand(
  *     - src: "./plugins/${pluginName}/mod.ts"
  */
 
-import type { DunePlugin } from "jsr:@dune/plugin-api@^1.2.0";
+// An exact version, not a range: what the package says about the core it needs
+// then matches what this plugin was built against. Raise it to use something newer.
+import type { DunePlugin } from "jsr:@dune/plugin-api@1.3.0";
 
 export interface ${toPascalCase(pluginName)}Config {
   // Define your plugin's configuration fields here.
