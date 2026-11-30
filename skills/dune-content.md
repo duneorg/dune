@@ -9,16 +9,18 @@ Content conventions — file layout, naming, frontmatter, formats, templates, qu
 ```
 content/
   01.home/
-    default.md          → route: /home  (or / if homepage: 01.home)
+    default.md          → /home/  (also / when it is the home page)
   02.blog/
-    default.md          → route: /blog
-    01.hello-world.md   → route: /blog/hello-world
-    02.second-post.md   → route: /blog/second-post
+    default.md          → /blog/
+    01.hello-world.md   → /blog/hello-world
+    02.second-post.md   → /blog/second-post
+    03.third-post/
+      post.md           → /blog/third-post/   (template: post)
   03.about/
-    default.md          → route: /about
-  _components/          → non-routable — module folder (underscore prefix)
-    hero.tsx
-  _drafts/              → non-routable — draft folder
+    default.md          → /about/
+    _hero/
+      default.md        → non-routable modular section of /about/
+  _drafts/              → not indexed at all
     wip-post.md
 ```
 
@@ -26,20 +28,23 @@ content/
 
 | Convention | Effect |
 |-----------|--------|
-| `01.` numeric prefix on folder or file | Stripped from route; controls sort order in collections |
-| `default.md` inside a folder | That folder's index page (`/blog/default.md` → `/blog`) |
-| `_name/` underscore prefix | Non-routable module folder — use for shared components and partials |
-| `_drafts/` | Non-routable — excluded from content index in all environments |
-| `draft: true` in frontmatter | Excluded from content index in production; visible in dev |
+| `01.` numeric prefix on a folder or file | Stripped from the route; sets sort order |
+| Numeric-prefixed file (`01.hello.md`) | Its own page below the folder |
+| Unprefixed file in a numeric folder (`02.blog/post.md`) | The folder's own page; the file name selects the template |
+| Unprefixed file in an unprefixed folder (`articles/first.md`) | Its own page, unless the name is `default`, `index` or a theme template name |
+| `_name/` underscore folder | Modular section: indexed, not routable |
+| `_drafts/` | Excluded from the index and from media serving |
+
+Folder pages are served with a trailing slash; the other form redirects.
 
 ### Homepage
 
 ```yaml
 # site.yaml — top level, no "site:" wrapper key in the file itself
-homepage: 01.home     # folder whose default.md serves as /
+home: home            # slug of the page that serves /
 ```
 
-`site.yaml`'s own top-level fields (`homepage`, `taxonomies`, `title`, etc.) map into `config.site.*` at load time — you never write a literal `site:` key inside `site.yaml`. Without `homepage:` config, `content/default.md` is `/`.
+`site.yaml`'s own top-level fields (`home`, `taxonomies`, `title`, etc.) map into `config.site.*` at load time — you never write a literal `site:` key inside `site.yaml`. Without `home:`, the first ordered top-level folder (lowest numeric prefix) is the home page.
 
 ---
 
@@ -48,28 +53,39 @@ homepage: 01.home     # folder whose default.md serves as /
 ```yaml
 ---
 title: My Post                    # required by convention
-description: SEO meta description
-template: post                    # theme template — defaults to "default"
-publishedAt: 2026-05-13
-draft: false
-tags: [deno, cms, tutorial]       # taxonomy
-category: technical               # taxonomy
+descriptor: A short subtitle      # shown after the title in the browser tab
+template: post                    # theme template (default: from the file name)
+date: 2026-05-13
+published: false                  # default true; false = draft
+publish_date: 2026-06-01          # optional publish window
+unpublish_date: 2026-12-31
+taxonomy:                         # taxonomy values go under this key
+  tag: [deno, cms]
+  category: [technical]
 roles: member                     # content gating — see dune-authz skill
 ---
 ```
 
-All frontmatter fields are optional except `title` (required by convention, not enforced). Unknown fields are passed through to the template as `page.frontmatter.*`.
+All fields are optional (`title` is required by convention, not enforced). Unknown fields are passed through to the template as `page.frontmatter.*`. **There is no `draft:` or `publishedAt:` field** — they have no effect.
+
+### Drafts
+
+A page is unpublished when `published: false`, when it is outside its `publish_date`/`unpublish_date` window, or when `status:` is `draft`, `in_review` or `archived`. This applies in `dune dev` as in production.
+
+Visitors get 404, and sitemap, feeds, search, navigation, taxonomy, APIs, the page cache and static builds leave the page out (a build can be asked to include drafts). Since 0.37.2 a **signed-in editor** (see dune-auth; authors: pages they created) opens a draft at its normal address (GET/HEAD only, `private, no-store`, `noindex`), and a page's own `collection:` includes the drafts that editor may see. So a template can receive drafts: mark them (`published: false`), and do not memoise page lists in module scope.
 
 ### `roles:` syntax
 
 ```yaml
-roles: member                     # single group (user must be a member)
+roles: member                     # a role (user must have it)
 roles: [member, admin]            # any of these (OR)
 roles:
   all: [member, verified]         # all of these (AND)
+roles: any                        # any signed-in user
+roles: public                     # open, even inside a gated section
 ```
 
-Content gating is checked automatically — do not add manual middleware for content pages. See **dune-authz** skill.
+A page's `roles:` also applies to everything beneath it; `site.auth.default_roles` gates pages with no rule of their own or inherited. Content gating is checked automatically — do not add manual middleware for content pages. See **dune-authz** skill.
 
 ---
 
@@ -77,7 +93,7 @@ Content gating is checked automatically — do not add manual middleware for con
 
 ### Markdown (`.md`) — default
 
-Standard Markdown with YAML frontmatter. HTML is sanitized by default (`trusted_html: false` in `site.yaml`). Safe for untrusted authors.
+Standard Markdown with YAML frontmatter. HTML is sanitized unless `trusted_html: true` is set, site-wide in `site.yaml` or in a page's frontmatter. Use it only for content you fully trust.
 
 ### MDX (`.mdx`) — Markdown with JSX
 
@@ -96,7 +112,7 @@ import { Chart } from "./Chart.tsx"
 Standard **markdown** continues here.
 ```
 
-Co-located imports (`./Chart.tsx`) are confined to the page's directory — importing from parent directories or absolute paths is blocked. MDX pages run with the same trust level as Markdown.
+Co-located imports (`./Chart.tsx`) are confined to the page's directory — importing from parent directories or absolute paths is blocked. **MDX is code that runs on the server** (expressions and imports are evaluated during rendering; only the HTML output is sanitized). Give MDX write access to trusted authors only.
 
 ### TSX content pages (`.tsx` or `format: tsx`) — full component
 
@@ -125,9 +141,9 @@ export default async function Dashboard({ route, site }: ContentPageProps) {
 }
 ```
 
-**`ContentPageProps` has no `page`/`frontmatter` field at all** (`src/content/types.ts`) — only `site`, `config`, `route`, `media`, `params`, and an optional `collection`. A TSX content page can't read its own frontmatter through props the way a template can through `TemplateProps.page` — there's no `content`/`ctx` on these props either (see "Querying content" below), so the only way to get it yourself is via whatever's reachable from `import { db } from "@/db"`-style module-level access outside the props, or by just building the page's content directly in the component, which is the more common case — TSX content pages exist for pages that are mostly-code (dashboards, dynamic listings), not frontmatter-driven ones.
+**`ContentPageProps` has no `page`/`frontmatter` field** (`src/content/types.ts`) — it has `site`, `config`, `route`, `media`, `params`, and optionally `collection`, `content` (the `ContentApi`) and `user`. To read the page's own frontmatter, look it up with `content?.page(route)`. TSX content pages are for pages that are mostly code (dashboards, dynamic listings).
 
-**TSX content pages run with full Deno permissions.** They can read files, make network requests, and access environment variables. Gate TSX format to trusted authors only — equivalent trust level to admin. See [[testing/tsx-content-sandbox]].
+**TSX content pages run with full Deno permissions.** They can read files, make network requests, and access environment variables. Gate TSX format to trusted authors only — equivalent trust level to admin.
 
 ---
 
@@ -222,16 +238,16 @@ There is no folder-`type` concept anywhere in this system — if you want "all p
 
 ## Taxonomy
 
-Taxonomy values are aggregated across all pages automatically. No schema definition required — any frontmatter field used as a taxonomy just needs to be listed in `site.yaml`, as a bare top-level key (`SiteConfig.taxonomies`) — **not** nested under a `content:` block:
+Values come from each page's `taxonomy:` frontmatter map and are aggregated across all pages. List the taxonomy names the site uses in `site.yaml`, as a bare top-level key (`SiteConfig.taxonomies`) — **not** nested under a `content:` block:
 
 ```yaml
 # site.yaml
 taxonomies:
-  - tags
+  - tag
   - category
 ```
 
-Access taxonomy values via `.taxonomy(name)` and filter pages with `.pages({ taxonomy: { name, value } })` on the `ContentApi` — see "Querying content" below for where that's reachable from in your specific context (`bootstrap.contentApi`, hooks' `ctx.content`, or jobs' `ctx.contentApi`) and the real method names/shapes; there is no `getTaxonomyValues()` or `find()`.
+Access terms via `.taxonomy(name)` and filter pages with `.pages({ taxonomy: { name, value } })` on the `ContentApi` — see "Querying content" above for where that's reachable from in your context; there is no `getTaxonomyValues()` or `find()`.
 
 ---
 
@@ -239,9 +255,9 @@ Access taxonomy values via `.taxonomy(name)` and filter pages with `.pages({ tax
 
 ```
 content/02.blog/
-  hello-world.md         → /blog/hello-world  (default language)
-  hello-world.de.md      → /de/blog/hello-world
-  hello-world.fr.md      → /fr/blog/hello-world
+  01.hello-world.md      → /blog/hello-world  (default language)
+  01.hello-world.de.md   → /de/blog/hello-world
+  01.hello-world.fr.md   → /fr/blog/hello-world
 ```
 
 Language must be listed to be detected — but in a **different config file** than `site.yaml`: `config/system.yaml`, under `languages:` (not `i18n:`), with fields `supported`/`default` (not `languages`/`defaultLanguage`):
@@ -253,24 +269,52 @@ languages:
   default: en
 ```
 
-An unlisted language code in a filename is treated as part of the slug, not a language variant.
+An unlisted language code stays part of the file name (slug or template name); it is not a language variant.
 
 ---
 
 ## Co-located media
 
-Images and assets can sit alongside content files:
+Images and other files can sit next to content:
 
 ```
-content/02.blog/
-  hello-world.md
-  hero.png               → referenced as ![alt](./hero.png) in the .md file
-  chart.svg
+content/02.blog/01.hello-world/
+  post.md
+  hero.png               → ![alt](./hero.png) in post.md
+  slides.pdf             → [Slides](slides.pdf)
 ```
 
-Relative media references in Markdown resolve relative to the content file's directory. Absolute paths (`/uploads/hero.png`) resolve from the project root.
+A relative reference to a file in the page's folder is rewritten to its URL (`/blog/hello-world/hero.png`); the older `/content-media/<folder>/<file>` address works too. A path starting with `/` is left as written, as a URL on the site (files in `static/` are at `/static/...`).
 
-`.html` and `.svg` files served as media get a sandbox CSP header to prevent XSS. Do not rely on inline scripts in co-located `.html` files — they will be blocked.
+### Which files are served
+
+Only media types (`src/content/media-types.ts`):
+
+- Images: `jpg jpeg png gif webp avif svg`
+- Video, subtitles, audio: `mp4 webm mov vtt srt ogg mp3 wav m4a flac`
+- Documents: `pdf doc docx xls xlsx ppt pptx odt ods odp rtf txt epub`
+- Other: `ics vcf zip json csv html`
+
+Many of the document, calendar, audio and subtitle types are new in 0.37.2: **any such file next to a page is public at the page's address** (a `notes.txt`, for instance).
+
+Add more in `config/system.yaml`; they are served as downloads (`application/octet-stream`):
+
+```yaml
+content:
+  extra_media_types: ["dwg", "gpx"]
+```
+
+Page sources, YAML, scripts and other code, configuration, key, database, backup and temporary files cannot be added, and an added type is not served for a dot file or a name with such an extension inside it (`default.md.dwg`). Never served either: paths with a dot-prefixed segment, anything in `_drafts/`, and symlinks leading outside the content directory.
+
+### Who may fetch them
+
+A file follows the pages that own it: those in its folder, else in the nearest ancestor folder with pages.
+
+- **Unpublished:** if no owning page is published, visitors get 404, including for a `published: false` folder used only to hold shared files. One published page in the folder keeps its files public. A modular section's files are hidden when its parent is unpublished. A signed-in editor who may view the draft still gets them (authors: pages they created).
+- **Roles:** a visitor needs access to every owning page. A file with no owner follows `site.auth.default_roles`. Restricted responses are `private, no-store`.
+- **Static builds** leave out role-gated media, and media of unpublished pages unless drafts are built.
+
+`.html` and `.svg` files are served with `Content-Security-Policy: sandbox allow-scripts allow-popups`: scripts run, but in an opaque origin without the site's cookies or same-origin access.
 
 ---
 
@@ -290,7 +334,7 @@ dune content:create /about --flat                         # creates content/abou
 dune content:create /blog/my-post --json                  # prints { created, route, path, title }
 ```
 
-The command detects existing numeric-prefix folders (e.g. `02.blog/`) and places new content inside, incrementing the inner counter automatically.
+The command detects existing numeric-prefix folders (e.g. `02.blog/`) and places new content inside, incrementing the inner counter automatically. Without `--publish` the page is created with `published: false`.
 
 ### The HTTP admin API uses session cookies, not Bearer tokens
 
@@ -337,7 +381,7 @@ dune blueprint:show blog-post --json  # machine-readable
 1. `GET /admin/api/page-source?route=<route>` — read current content
 2. Make your edits to the content string
 3. `POST /admin/api/render-markdown` with modified content — preview HTML
-4. `POST /admin/api/dev/apply` with `dry_run: true` — validate path/YAML/ops
+4. `POST /admin/api/dev/apply` with `dry_run: true` — validate path/YAML/ops (dev/apply works only with `DUNE_ENV=dev` or `system.debug: true`)
 5. `POST /admin/api/dev/apply` with `dry_run: false` — write to disk
 
 ---
@@ -346,17 +390,17 @@ dune blueprint:show blog-post --json  # machine-readable
 
 **Numeric prefix is stripped from routes.** `01.blog/01.hello-world.md` produces the route `/blog/hello-world`, not `/01.blog/01.hello-world`. Never construct URLs using the prefix.
 
-**`default.md` is the folder index.** A file literally named `default.md` inside a folder maps to that folder's route. Any other filename (`index.md`, `home.md`) is a separate page — not the folder index.
+**`default.md` is the folder index.** `default.md` (or `index.md`) inside a folder is that folder's page. In a numeric folder any unprefixed file is the folder's page too, with the name selecting the template; see "Naming rules".
 
-**Underscore folders are non-routable.** `_components/` and `_drafts/` produce no routes. Do not put content that should be publicly accessible in a folder with an underscore prefix.
+**Underscore folders are non-routable.** Modular sections and `_drafts/` produce no routes. Do not put a page that needs its own URL in a folder with an underscore prefix.
 
 **`template:` in frontmatter must match an actual file in the active theme.** `template: fancy` requires `themes/<active>/templates/fancy.tsx` to exist. `dune validate` catches this before the server starts.
 
 **TSX content pages require trusted authors.** They run with full Deno permissions — no sandbox. Do not allow untrusted users to create `.tsx` content files. Use Markdown or MDX for user-generated content.
 
-**Language code must be configured to be detected.** `post.de.md` is not treated as a German variant unless `de` is listed in `config/system.yaml` under `languages.supported` — a different file and key than you might expect (not `site.yaml`, not `i18n:`; see "Language variants" above). Without that config, the filename is treated as a slug containing a literal dot — producing an unexpected route.
+**Language code must be configured to be detected.** `post.de.md` is not treated as a German variant unless `de` is listed in `config/system.yaml` under `languages.supported` — a different file and key than you might expect (not `site.yaml`, not `i18n:`; see "Language variants" above). Without that config the `.de` stays part of the file name (slug or template name) — producing an unexpected result.
 
-**`draft: true` behaves differently in dev vs production.** Draft pages are excluded from the content index in production but visible in development. Don't rely on draft status as a security gate — use `roles:` frontmatter for access control.
+**`draft: true` does nothing.** Unpublish with `published: false` (see "Drafts").
 
 **Two adjacent lists with the same marker merge into one.** This is standard CommonMark behavior (shared by every compliant Markdown/MDX parser, not a Dune quirk): a blank line alone does not end a list, so
 ```
@@ -372,12 +416,12 @@ renders as a single four-item list (`1. Apple / 2. Banana / 3. Cherry / 4. Date`
 
 **`dune content:list`/`content:check` only parse frontmatter — they never catch a page that fails to compile.** Indexing succeeding ("125 pages indexed") only means 125 files had valid YAML frontmatter; it says nothing about whether the body compiles. Run `dune content:check --render` (or `dune build`, which detects and reports the same failures) to actually compile every `.md`/`.mdx` body and catch MDX errors before they reach production.
 
-**The content query API is not `@dune/content` — it's `@dune/core/content`.** There is no `@dune/content` package at all; every import in this file that references content/template types uses the `@dune/core` subpath.
+**The content query API is not `@dune/content` — it's `@dune/core/content`.** There is no `@dune/content` package at all; types come from `@dune/core/content/types`.
 
 **There is no `ctx.content.find()`/`findOne()` anywhere, and `ctx.content`/`props.content` isn't reliably present or consistently-shaped across hooks, jobs, and TSX templates.** See "Querying content" above — hooks' `ctx.content` can be `undefined` depending on timing, jobs get a guaranteed-present `ctx.contentApi` alongside the unrelated `ctx.content` (the raw engine), and templates/TSX pages get `content` populated on every normal render but it's still optional on the type (a couple of edge-case fallback paths omit it). The real method names (`pages()`/`page()`/`search()`/`taxonomy()`) don't match what you'd guess from other CMSes either way.
 
 **`TemplateProps.page` has no `.title`.** Use `page.frontmatter.title`. `Page` has no top-level `title` field at all — and there is no `PageMeta` type in the real source; it's just `Page`.
 
-**`ContentPageProps` (TSX content pages) has no `page` or `frontmatter` field.** Only `site`, `config`, `route`, `media`, `params`, and an optional `collection`. If you need the page's own frontmatter inside a TSX content page, query for it yourself — it isn't handed to you.
+**`ContentPageProps` (TSX content pages) has no `page` or `frontmatter` field.** If you need the page's own frontmatter inside a TSX content page, query for it with `content?.page(route)`.
 
 **The admin HTTP API (`page-source`, `render-markdown`, `dev/apply`) authenticates via session cookie, never a Bearer token.** `Authorization: Bearer ...` is silently ignored — `POST /admin/login` (form-encoded username/password) is the real way in, then reuse the `Set-Cookie` value on subsequent requests. If you're an MCP-connected agent, skip this whole HTTP path — `get_page_source`/`write_page`/`update_frontmatter` need no auth at all (see `dune-mcp`).

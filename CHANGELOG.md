@@ -13,6 +13,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Fixed
 
+- **The agent skills copied into new sites match 0.37.2.** `dune-jobs`, `dune-auth`, `dune-content` and `dune-plugin-authoring` still described job auto-discovery, no password login, a `draft:` field and `^` plugin ranges, among others. Run `dune update:skills` to refresh an existing site once you are on a release that has this.
 - **CDN purging after a rebuild reaches the addresses visitors use (#210).** The home page is purged at `/`, multilingual pages under their language prefix (including `/{lang}/...` addresses that show the default-language page for want of a translation), and deleted, moved or unpublished pages at their old address. Multilingual sites send more URLs per rebuild than before. A `cdn.provider` without `cdn.base_url` now logs `cdn.purge.disabled` at startup.
 - **A job interrupted mid-run runs again.** If the process died during a run, the persisted `running` state blocked every later run until the state file was deleted. It now expires one minute after the run's timeout. (#202)
 - **`dune jobs:run` reports failures.** It printed "Done" and exited 0 when the handler threw, timed out or was skipped as already running. It now exits 1. New: `JobScheduler.runWithResult()` resolves with the outcome (`JobRunResult`); `run()` is unchanged.
