@@ -10,9 +10,17 @@ import type { InitializedSite } from "./types.ts";
 import { logger } from "../core/logger.ts";
 import { resolveContentDirPath } from "../content/content-root.ts";
 import { copySocketAddr, rememberSocketAddr } from "../security/rate-limit.ts";
+import { USER_HEADER } from "../auth/types.ts";
 
 import { loadMultisiteConfig } from "./config.ts";
 export { loadMultisiteConfig };
+
+/** The same `upgrade` header test `Deno.upgradeWebSocket()` applies. */
+function isWebSocketUpgrade(req: Request): boolean {
+  return req.method === "GET" &&
+    (req.headers.get("upgrade")?.split(",").some((v) => v.trim().toLowerCase() === "websocket") ??
+      false);
+}
 
 /**
  * MultisiteManager — bootstraps N sites from a config/sites.yaml file
@@ -242,6 +250,10 @@ export class MultisiteManager {
    * before dispatching to the site handler.
    *
    * e.g. pathPrefix "/docs", request "/docs/getting-started" → "/getting-started"
+   *
+   * A WebSocket upgrade is not rebuilt: `Deno.upgradeWebSocket()` only takes
+   * over the connection of the Request that `Deno.serve` created. Its `url`
+   * is overridden on that object and the same object is returned.
    */
   adjustRequest(req: Request, entry: SiteEntry): Request {
     if (!entry.pathPrefix) return req;
@@ -255,6 +267,15 @@ export class MultisiteManager {
 
     const stripped = url.pathname.slice(entry.pathPrefix.length) || "/";
     url.pathname = stripped;
+
+    // A client-sent x-dune-user has to be stripped, which needs a rebuilt
+    // Request (stripUserHeader() in runtime/server.ts would also bring back the
+    // prefixed URL). Such an upgrade takes the rebuild below and cannot open.
+    if (isWebSocketUpgrade(req) && !req.headers.has(USER_HEADER)) {
+      Object.defineProperty(req, "url", { value: url.href, configurable: true });
+      return req;
+    }
+
     const next = new Request(url.toString(), req);
     copySocketAddr(req, next);
     return next;
