@@ -197,7 +197,7 @@ None of the 9 write/scaffold tools are exported from `@dune/core/mcp`'s public m
 ## HTTP API — Content Read/Write
 
 These REST endpoints belong to `@dune/plugin-admin`, so they exist only on a site that lists it under `plugins:` in `site.yaml`; without it they 404. They complement the MCP tools (largely superseded by `get_page_source`/`write_page`/etc. above when you're inside an MCP session, but still relevant for non-MCP tooling or CI).
-All require authentication; `dev/apply` additionally requires `DUNE_ENV=dev` or `system.debug: true`.
+All require authentication; `dev/apply` additionally requires `DUNE_ENV=dev` or `system.debug: true`, and the admin-only `config.update` permission.
 
 ### `GET /admin/api/page-source?route=/blog/post`
 Read raw source content for a page by its route.

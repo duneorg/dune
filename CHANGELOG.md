@@ -9,7 +9,21 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
-## [Unreleased]
+## [0.37.3] — 2026-11-30
+
+### Upgrading from 0.37.2
+
+Check these before upgrading an existing site.
+
+- **Upgrade together:** `@dune/core` 0.37.3, `@dune/plugin-admin` 5.0.1 and `@dune/plugin-inline-edit` 3.2.0. Older plugin releases don't apply the new content rules. Refresh plugin versions with `dune plugin:update`.
+- **Who may edit MDX and unsanitized pages:** creating or editing an `.mdx` page, or a page with `trusted_html: true`, now needs the admin role. `system.content.allow_mdx_format` and `system.content.allow_trusted_html` widen this; list only roles you trust with server access.
+- **Script frontmatter is no longer supported.** A file starting `---js` or `---javascript` no longer loads; convert its frontmatter to YAML.
+- **Review existing content** if people other than admins could edit it: `.mdx` pages, and pages that set `trusted_html`.
+- The admin's `dev/apply` route now needs the admin-only `config.update` permission.
+
+### Security
+
+- **What editors and authors can put into content is restricted.** Pages whose source runs on the server (MDX, like TSX) and pages served without HTML sanitizing are gated by role, frontmatter is read as data only, live-editing connections apply the same rules, and the staged draft preview escapes page text.
 
 ### Fixed
 

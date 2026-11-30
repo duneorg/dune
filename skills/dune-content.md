@@ -93,7 +93,7 @@ A page's `roles:` also applies to everything beneath it; `site.auth.default_role
 
 ### Markdown (`.md`) — default
 
-Standard Markdown with YAML frontmatter. HTML is sanitized unless `trusted_html: true` is set, site-wide in `site.yaml` or in a page's frontmatter. Use it only for content you fully trust.
+Standard Markdown with YAML frontmatter. HTML is sanitized unless `trusted_html: true` is set, site-wide in `site.yaml` or in a page's frontmatter. Use it only for content you fully trust. Editing a page that sets it needs a role in `system.content.allow_trusted_html` (default: admin). Frontmatter is YAML or JSON; script frontmatter (`---js`) is not supported.
 
 ### MDX (`.mdx`) — Markdown with JSX
 
@@ -112,7 +112,7 @@ import { Chart } from "./Chart.tsx"
 Standard **markdown** continues here.
 ```
 
-Co-located imports (`./Chart.tsx`) are confined to the page's directory — importing from parent directories or absolute paths is blocked. **MDX is code that runs on the server** (expressions and imports are evaluated during rendering; only the HTML output is sanitized). Give MDX write access to trusted authors only.
+Co-located imports (`./Chart.tsx`) are confined to the page's directory — importing from parent directories or absolute paths is blocked. **MDX is code that runs on the server** (expressions and imports are evaluated during rendering; only the HTML output is sanitized). Give MDX write access to trusted authors only: creating or editing `.mdx` pages needs a role in `system.content.allow_mdx_format` (default: admin).
 
 ### TSX content pages (`.tsx` or `format: tsx`) — full component
 
@@ -381,7 +381,7 @@ dune blueprint:show blog-post --json  # machine-readable
 1. `GET /admin/api/page-source?route=<route>` — read current content
 2. Make your edits to the content string
 3. `POST /admin/api/render-markdown` with modified content — preview HTML
-4. `POST /admin/api/dev/apply` with `dry_run: true` — validate path/YAML/ops (dev/apply works only with `DUNE_ENV=dev` or `system.debug: true`)
+4. `POST /admin/api/dev/apply` with `dry_run: true` — validate path/YAML/ops (dev/apply works only with `DUNE_ENV=dev` or `system.debug: true`, for admins)
 5. `POST /admin/api/dev/apply` with `dry_run: false` — write to disk
 
 ---
@@ -396,7 +396,7 @@ dune blueprint:show blog-post --json  # machine-readable
 
 **`template:` in frontmatter must match an actual file in the active theme.** `template: fancy` requires `themes/<active>/templates/fancy.tsx` to exist. `dune validate` catches this before the server starts.
 
-**TSX content pages require trusted authors.** They run with full Deno permissions — no sandbox. Do not allow untrusted users to create `.tsx` content files. Use Markdown or MDX for user-generated content.
+**TSX content pages require trusted authors.** They run with full Deno permissions — no sandbox. Do not allow untrusted users to create `.tsx` or `.mdx` content files. Use Markdown for user-generated content.
 
 **Language code must be configured to be detected.** `post.de.md` is not treated as a German variant unless `de` is listed in `config/system.yaml` under `languages.supported` — a different file and key than you might expect (not `site.yaml`, not `i18n:`; see "Language variants" above). Without that config the `.de` stays part of the file name (slug or template name) — producing an unexpected result.
 
