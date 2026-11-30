@@ -80,9 +80,43 @@ export type UserCreate =
  * before any route or plugin sees it, regardless of whether `site.auth` is
  * configured — see `stripUserHeader()` in `src/runtime/server.ts`.
  *
+ * A WebSocket upgrade request is the exception: it is not rebuilt, so it does
+ * not carry the header (see {@link setUpgradeUser}). Read the user with
+ * {@link getUser}, which covers both.
+ *
  * @internal
  */
 export const USER_HEADER = "x-dune-user";
+
+// Registered symbol, so a second copy of this module reads the same property.
+const UPGRADE_USER = Symbol.for("@dune/core.upgradeUser");
+
+type UpgradeRequest = Request & { [UPGRADE_USER]?: string | null };
+
+/**
+ * Whether `req` asks for a WebSocket, by the same `upgrade` header test
+ * `Deno.upgradeWebSocket()` applies.
+ *
+ * @internal
+ */
+export function isWebSocketUpgrade(req: Request): boolean {
+  return req.method === "GET" &&
+    (req.headers.get("upgrade")?.split(",").some((v) => v.trim().toLowerCase() === "websocket") ??
+      false);
+}
+
+/**
+ * Attach the resolved user (or null) to a WebSocket upgrade request without
+ * replacing it. `Deno.upgradeWebSocket()` only takes over the connection of the
+ * Request `Deno.serve` created, and that Request's headers are immutable. The
+ * property cannot be set by a client. The caller must have refused a request
+ * that arrived with {@link USER_HEADER}.
+ *
+ * @internal
+ */
+export function setUpgradeUser(req: Request, user: User | null): void {
+  (req as UpgradeRequest)[UPGRADE_USER] = user ? JSON.stringify(user) : null;
+}
 
 /**
  * Extract the User from a request, if one was injected by the public auth
@@ -90,7 +124,8 @@ export const USER_HEADER = "x-dune-user";
  * absent or malformed.
  */
 export function getUser(req: Request): User | null {
-  const raw = req.headers.get(USER_HEADER);
+  const attached = (req as UpgradeRequest)[UPGRADE_USER];
+  const raw = attached !== undefined ? attached : req.headers.get(USER_HEADER);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
