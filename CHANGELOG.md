@@ -9,6 +9,12 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **CDN credentials expand `$VAR` (#206).** `cdn.cloudflare.zoneId` / `apiToken`, `cdn.fastly.serviceId` / `apiKey`, `cdn.bunny.apiKey` / `pullZoneId` and `cdn.custom.api_token` were documented as environment references but sent literally. An unset or empty variable counts as missing: a required value logs `cdn.provider.misconfigured` and no purges are sent; a custom provider's optional `api_token` is left off the request.
+
 ## [0.37.2] — 2026-11-30
 
 ### Upgrading from 0.37.1
