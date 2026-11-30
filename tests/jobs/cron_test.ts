@@ -38,3 +38,54 @@ Deno.test("matchesCron: named ranges take a step", () => {
     .map((d) => d.getMonth() + 1);
   assertEquals(months, [2, 5, 8]);
 });
+
+/** Weekdays (0 = Sunday) on which the weekday field fires. */
+function weekdays(field: string): number[] {
+  // 2026-11-29 is a Sunday.
+  return Array.from({ length: 7 }, (_, d) => new Date(2026, 10, 29 + d))
+    .filter((d) => matchesCron(`0 0 * * ${field}`, d))
+    .map((d) => d.getDay());
+}
+
+Deno.test("matchesCron: a weekday range may end on Sunday as 7 or SUN (#193)", () => {
+  assertEquals(weekdays("5-7"), [0, 5, 6]);
+  assertEquals(weekdays("FRI-SUN"), [0, 5, 6]);
+  assertEquals(weekdays("MON-SUN"), [0, 1, 2, 3, 4, 5, 6]);
+  assertEquals(weekdays("1-7/2"), [0, 1, 3, 5]);
+  assertEquals(weekdays("MON-SUN/3"), [0, 1, 4]);
+  assertEquals(weekdays("2,6-7"), [0, 2, 6]);
+  assertEquals(weekdays("7-7"), [0]);
+});
+
+Deno.test("matchesCron: other weekday forms are unchanged (#193)", () => {
+  assertEquals(weekdays("7"), [0]);
+  assertEquals(weekdays("SUN"), [0]);
+  assertEquals(weekdays("SUN-TUE"), [0, 1, 2]);
+  assertEquals(weekdays("SUN-SUN"), [0]);
+  assertEquals(weekdays("1-6/2"), [1, 3, 5]);
+  assertEquals(weekdays("*/2"), [0, 2, 4, 6]);
+  assertEquals(weekdays("5-1"), []);
+});
+
+Deno.test("matchesCron: */n counts from 1 in day-of-month and month (#193)", () => {
+  const days = (field: string) =>
+    Array.from({ length: 31 }, (_, d) => new Date(2026, 0, d + 1))
+      .filter((d) => matchesCron(`0 0 ${field} * *`, d))
+      .map((d) => d.getDate());
+  assertEquals(days("*/10"), [1, 11, 21, 31]);
+  assertEquals(days("*/2").slice(0, 3), [1, 3, 5]);
+  assertEquals(days("20,*/15"), [1, 16, 20, 31]);
+
+  const months = (field: string) =>
+    Array.from({ length: 12 }, (_, m) => new Date(2026, m, 1))
+      .filter((d) => matchesCron(`0 0 1 ${field} *`, d))
+      .map((d) => d.getMonth() + 1);
+  assertEquals(months("*/3"), [1, 4, 7, 10]);
+  assertEquals(months("2,*/6"), [1, 2, 7]);
+});
+
+Deno.test("matchesCron: */n still counts from 0 in the hour field (#193)", () => {
+  const hours = Array.from({ length: 24 }, (_, h) => h)
+    .filter((h) => matchesCron("0 */6 * * *", new Date(2026, 0, 1, h)));
+  assertEquals(hours, [0, 6, 12, 18]);
+});

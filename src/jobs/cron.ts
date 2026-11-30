@@ -4,6 +4,9 @@
  * Supports standard 5-field cron: minute hour dom month dow
  * Field syntax: * (any), *\/n (step), n-m (range), n-m/s (step within a range),
  * n,m (list of any of these), named dow (SUN-SAT) and months (JAN-DEC).
+ * Sunday is 0; as a literal or the end of a range it may also be written 7, and
+ * SUN ends a range such as MON-SUN. *\/n counts from the field's first value, so
+ * from 1 in day-of-month and month.
  *
  * Does NOT support: @ macros, seconds field, L/W/# extensions.
  * Covers all patterns in the Dune skill docs and common CMS use cases.
@@ -39,14 +42,27 @@ function parseValue(s: string, names: Record<string, number>): number {
   return parseInt(s, 10);
 }
 
+/** Bounds of an `n-m` range. A weekday range ending in SUN ends at 7. */
+function parseRange(range: string, names: Record<string, number>): [number, number] {
+  const [lo, hi] = range.split("-").map((f) => parseValue(f.trim(), names));
+  const endsOnSunday = names === DOW_NAMES && hi === 0 && lo > 0;
+  return [lo, endsOnSunday ? 7 : hi];
+}
+
+/** The numbers a value may be written as inside a range: Sunday is 0 or 7. */
+function aliases(value: number, names: Record<string, number>): number[] {
+  return names === DOW_NAMES && value === 0 ? [0, 7] : [value];
+}
+
 function matchField(
   field: string,
   value: number,
   names: Record<string, number> = {},
+  min = 0,
 ): boolean {
   // Comma list. Split first: each item may carry its own range or step.
   if (field.includes(",")) {
-    return field.split(",").some((f) => matchField(f.trim(), value, names));
+    return field.split(",").some((f) => matchField(f.trim(), value, names, min));
   }
 
   if (field === "*") return true;
@@ -55,17 +71,20 @@ function matchField(
   if (field.includes("/")) {
     const [rangeStr, stepStr] = field.split("/");
     const step = parseInt(stepStr, 10);
-    if (rangeStr === "*") return value % step === 0;
+    if (rangeStr === "*") return (value - min) % step === 0;
     // n-m/step counts from n and stops at m. n/step (unusual but valid) has
     // no upper bound.
-    const [start, end = Infinity] = rangeStr.split("-").map((f) => parseValue(f, names));
-    return value >= start && value <= end && (value - start) % step === 0;
+    const matches = (v: number, start: number, end: number) =>
+      v >= start && v <= end && (v - start) % step === 0;
+    if (!rangeStr.includes("-")) return matches(value, parseValue(rangeStr, names), Infinity);
+    const [start, end] = parseRange(rangeStr, names);
+    return aliases(value, names).some((v) => matches(v, start, end));
   }
 
   // Range: n-m
   if (field.includes("-")) {
-    const [lo, hi] = field.split("-").map((f) => parseValue(f.trim(), names));
-    return value >= lo && value <= hi;
+    const [lo, hi] = parseRange(field, names);
+    return aliases(value, names).some((v) => v >= lo && v <= hi);
   }
 
   // Literal
@@ -87,8 +106,8 @@ export function matchesCron(expr: string, date: Date): boolean {
   return (
     matchField(minuteF, date.getMinutes()) &&
     matchField(hourF, date.getHours()) &&
-    matchField(domF, date.getDate()) &&
-    matchField(monthF, date.getMonth() + 1, MONTH_NAMES) &&
+    matchField(domF, date.getDate(), {}, 1) &&
+    matchField(monthF, date.getMonth() + 1, MONTH_NAMES, 1) &&
     matchField(dowF, date.getDay(), DOW_NAMES)
   );
 }
