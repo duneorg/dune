@@ -128,18 +128,10 @@ Deno.test("pages whose address ends in a media extension still resolve", OPTS, a
   });
 });
 
-Deno.test("a site can add types, but never page sources, YAML or code", OPTS, async () => {
+Deno.test("a site can add types, which are only ever downloads", OPTS, async () => {
   const system = `debug: false
 content:
-  extra_media_types:
-    dwg: image/vnd.dwg
-    .GPX: application/gpx+xml
-    md: text/plain
-    yaml: text/plain
-    ts: text/plain
-    env: text/plain
-    run: text/javascript
-    pdf: text/html
+  extra_media_types: [dwg, .GPX, old2, md, mdx, tsx, yaml, env, key, bak, htm, xhtml, xml, js, mjs]
 `;
   await withSite({
     "01.home/default.md": md("Home"),
@@ -147,31 +139,45 @@ content:
     "docs/plan.dwg": "drawing",
     "docs/track.GPX": "<gpx/>",
     "docs/.hidden.dwg": "hidden",
-    "docs/notes.md": md("Notes"),
+    "docs/default.md.old2": "source",
+    "docs/prod.env.old2": "SECRET=1",
+    "docs/notes.pl.dwg": "translated",
+    "docs/sub/default.md": md("Sub page"),
     "docs/data.yaml": "secret: 1",
-    "docs/code.ts": "export {}",
-    "docs/.env": "SECRET=1",
-    "docs/tool.run": "alert(1)",
-    "docs/paper.pdf": "%PDF",
+    "docs/prod.env": "SECRET=1",
+    "docs/server.key": "key",
+    "docs/page.htm": "<script></script>",
+    "docs/page.xml": "<x/>",
+    "docs/tool.js": "alert(1)",
   }, async (req) => {
     assertStringIncludes(await (await req("/docs/")).text(), 'href="/docs/plan.dwg"');
 
-    const plan = await req("/docs/plan.dwg");
-    assertEquals([plan.status, plan.headers.get("content-type")], [200, "image/vnd.dwg"]);
-    assertEquals(plan.headers.get("content-security-policy"), null);
-    await plan.body?.cancel();
+    for (const name of ["plan.dwg", "track.GPX", "notes.pl.dwg"]) {
+      const res = await req(`/docs/${name}`);
+      assertEquals(
+        [res.status, res.headers.get("content-type"), res.headers.get("x-content-type-options")],
+        [200, "application/octet-stream", "nosniff"],
+        name,
+      );
+      await res.body?.cancel();
+    }
 
-    // XML types can run script in a browser, so they are sandboxed.
-    const track = await req("/docs/track.GPX");
-    assertEquals(track.status, 200);
-    assertStringIncludes(track.headers.get("content-security-policy") ?? "", "sandbox");
-    await track.body?.cancel();
-
-    const pdf = await req("/docs/paper.pdf");
-    assertEquals(pdf.headers.get("content-type"), "application/pdf");
-    await pdf.body?.cancel();
-
-    for (const name of [".hidden.dwg", "default.md", "data.yaml", "code.ts", ".env", "tool.run"]) {
+    // Refused entries change nothing: pages stay pages, other files stay private.
+    assertStringIncludes(await (await req("/docs/sub")).text(), "Sub page");
+    for (
+      const name of [
+        ".hidden.dwg",
+        "default.md.old2",
+        "prod.env.old2",
+        "default.md",
+        "data.yaml",
+        "prod.env",
+        "server.key",
+        "page.htm",
+        "page.xml",
+        "tool.js",
+      ]
+    ) {
       const res = await req(`/docs/${name}`);
       assertEquals(res.status, 404, name);
       await res.body?.cancel();

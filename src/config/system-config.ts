@@ -24,11 +24,12 @@ export interface SystemConfig {
      */
     allow_tsx_format?: string[];
     /**
-     * File types to serve next to content in addition to the built-in ones, as
-     * extension to MIME type. Page sources, YAML and code cannot be added.
-     * @example { dwg: "image/vnd.dwg" }
+     * Extensions to serve next to content besides the built-in media types, as
+     * downloads. Every such file under the content folder becomes public. Page
+     * sources, YAML, code, configuration and key files cannot be added.
+     * @example ["dwg", "gpx"]
      */
-    extra_media_types?: Record<string, string>;
+    extra_media_types?: string[];
   };
   images: {
     default_quality: number;

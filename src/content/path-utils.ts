@@ -10,7 +10,7 @@
  * @module
  */
 
-import { MEDIA_TYPES, type MediaTypes } from "./media-types.ts";
+export { isMediaFile } from "./media-types.ts";
 import { dirname } from "@std/path";
 import type { ContentFormat } from "./types.ts";
 
@@ -176,18 +176,6 @@ export function isContentFile(name: string): boolean {
   const dotIndex = name.lastIndexOf(".");
   if (dotIndex === -1) return false;
   return name.slice(dotIndex) in FORMAT_MAP;
-}
-
-/**
- * Whether a file name is a media file. `types` is what the site serves (see
- * `resolveMediaTypes`); a type the site added never matches a dot file.
- */
-export function isMediaFile(name: string, types: MediaTypes = MEDIA_TYPES): boolean {
-  const dotIndex = name.lastIndexOf(".");
-  if (dotIndex === -1) return false;
-  const ext = name.slice(dotIndex).toLowerCase();
-  if (!Object.hasOwn(types, ext)) return false;
-  return Object.hasOwn(MEDIA_TYPES, ext) || !name.startsWith(".");
 }
 
 /**

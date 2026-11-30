@@ -57,16 +57,27 @@ export const MEDIA_TYPES: MediaTypes = Object.freeze({
 });
 
 /**
- * Extensions a site setting can never add: page sources, YAML, program code,
- * and files that usually hold credentials or data stores.
+ * Page sources, YAML, scripts, configuration, keys, databases and backups. A
+ * site setting cannot add them, and a file of an added type is not media when
+ * one of these appears inside its name (`default.md.old`).
  */
-const NEVER_MEDIA = new Set(
-  ("md mdx markdown tsx ts mts cts jsx js mjs cjs yaml yml " +
-    "py rb php pl lua sh bash zsh fish ps1 bat cmd exe dll so dylib wasm jar class " +
-    "go rs java kt swift c h cc cpp hpp cs sql " +
-    "env ini toml conf cfg lock log bak pem key crt p12 pfx db sqlite sqlite3 kv")
-    .split(" "),
-);
+const SENSITIVE = (
+  "md mdx markdown tsx ts mts cts jsx js mjs cjs yaml yml " +
+  "env ini toml conf cfg pem key crt cer p12 pfx jks kdbx db sqlite sqlite3 kv sql " +
+  "bak backup"
+).split(" ");
+
+/**
+ * Also never added: documents a browser would run, other program code, and
+ * temporary files. Not checked inside names, where `pl` or `cs` is a language.
+ */
+const NEVER_ADDED = new Set([
+  ...SENSITIVE,
+  ..."htm xhtml xht xml xsl xslt svgz mht mhtml swf".split(" "),
+  ..."py rb php pl lua sh bash zsh fish ps1 bat cmd exe dll so dylib wasm jar class".split(" "),
+  ..."go rs java kt swift c h cc cpp hpp cs".split(" "),
+  ..."lock log old orig save swp swo tmp temp".split(" "),
+]);
 
 /** The media types a site serves, and the configured entries that were refused. */
 export interface ResolvedMediaTypes {
@@ -75,37 +86,42 @@ export interface ResolvedMediaTypes {
 }
 
 /**
- * The built-in types plus a site's `system.content.extra_media_types`
- * (`{ dwg: "image/vnd.dwg" }`). An entry can add an extension, never change a
- * built-in one.
+ * The built-in types plus the extensions in a site's
+ * `system.content.extra_media_types` (`["dwg", "gpx"]`). Added types are served
+ * as `application/octet-stream`, so a browser downloads them.
  */
 export function resolveMediaTypes(extra?: unknown): ResolvedMediaTypes {
   const types: Record<string, string> = { ...MEDIA_TYPES };
   const rejected: ResolvedMediaTypes["rejected"] = [];
-  if (!extra || typeof extra !== "object" || Array.isArray(extra)) {
-    if (extra) {
-      rejected.push({ extension: "*", reason: "expected a map of extension to MIME type" });
-    }
+  if (extra === undefined || extra === null) return { types, rejected };
+  if (!Array.isArray(extra)) {
+    rejected.push({ extension: "*", reason: "expected a list of file extensions" });
     return { types, rejected };
   }
-  for (const [key, mime] of Object.entries(extra)) {
-    const name = key.toLowerCase().replace(/^\./, "");
-    const refuse = (reason: string) => rejected.push({ extension: key, reason });
+  for (const entry of extra) {
+    const name = typeof entry === "string" ? entry.toLowerCase().replace(/^\./, "") : "";
+    const refuse = (reason: string) => rejected.push({ extension: String(entry), reason });
     if (!/^[a-z0-9]{1,16}$/.test(name)) refuse("not a file extension");
-    else if (NEVER_MEDIA.has(name)) refuse("page sources, YAML and code are never served");
-    else if (Object.hasOwn(MEDIA_TYPES, `.${name}`)) refuse("already a built-in type");
-    else if (typeof mime !== "string" || !/^[\w.+-]+\/[\w.+-]+$/.test(mime)) {
-      refuse("not a MIME type");
-    } else if (/(java|ecma)script/i.test(mime)) refuse("scripts are never served");
-    else types[`.${name}`] = mime.toLowerCase();
+    else if (NEVER_ADDED.has(name)) refuse("this kind of file is never served");
+    else if (!Object.hasOwn(MEDIA_TYPES, `.${name}`)) {
+      types[`.${name}`] = "application/octet-stream";
+    }
   }
   return { types, rejected };
 }
 
 /**
- * Whether a browser may run script in a document of this type, so that it has to
- * be served sandboxed: HTML, SVG and any other XML.
+ * Whether a file name is a media file. `types` is what the site serves (see
+ * {@link resolveMediaTypes}). A type the site added never matches a dot file or
+ * a name with a sensitive extension inside it.
  */
-export function needsSandbox(contentType: string): boolean {
-  return /html|[/+]xml\b/i.test(contentType);
+export function isMediaFile(name: string, types: MediaTypes = MEDIA_TYPES): boolean {
+  const dotIndex = name.lastIndexOf(".");
+  if (dotIndex === -1) return false;
+  const ext = name.slice(dotIndex).toLowerCase();
+  if (!Object.hasOwn(types, ext)) return false;
+  if (Object.hasOwn(MEDIA_TYPES, ext)) return true;
+  if (name.startsWith(".")) return false;
+  const inner = name.toLowerCase().split(".").slice(1, -1);
+  return !inner.some((part) => SENSITIVE.includes(part.replace(/~+$/, "")));
 }

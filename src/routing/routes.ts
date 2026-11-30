@@ -12,7 +12,6 @@
  */
 
 /** @jsxImportSource preact */
-import { needsSandbox } from "../content/media-types.ts";
 import type { ComponentType } from "preact";
 import type { DuneEngine } from "../core/engine.ts";
 import { directionOf } from "../i18n/rtl.ts";
@@ -100,12 +99,15 @@ export function duneRoutes(
         "Cache-Control": "public, max-age=3600",
         "X-Content-Type-Options": "nosniff",
       };
-      // HTML, SVG and other XML media are user-uploadable and execute as documents
+      // .html and .svg media are user-uploadable and execute as documents
       // when navigated to directly. Serve them under a sandbox CSP so any
       // embedded JS runs in an opaque origin — it can't read admin cookies
       // or hit same-origin endpoints. allow-scripts keeps the auto-height
       // postMessage feature working for legitimate co-located iframes.
-      if (needsSandbox(media.contentType)) {
+      if (
+        media.contentType.includes("text/html") ||
+        media.contentType.includes("image/svg+xml")
+      ) {
         headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups";
         headers["X-Frame-Options"] = "SAMEORIGIN";
       }

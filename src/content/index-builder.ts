@@ -30,7 +30,6 @@ import {
   isFlatContentFile,
   isInDraftsFolder,
   isInModuleFolder,
-  isMediaFile,
   isMetadataFile,
   parseContentFilename,
   parseFolderName,
@@ -166,7 +165,6 @@ export async function buildIndex(
     // Skip directories, metadata files, and non-content files
     if (!entry.isFile) continue;
     if (isMetadataFile(entry.name)) continue;
-    if (isMediaFile(entry.name)) continue;
     if (!isContentFile(entry.name)) continue;
 
     // Skip files in _drafts folders
@@ -310,7 +308,6 @@ export async function updateIndex(
 
     if (!entry.isFile) continue;
     if (isMetadataFile(entry.name)) continue;
-    if (isMediaFile(entry.name)) continue;
     if (!isContentFile(entry.name)) continue;
 
     const relativePath = stripContentDir(entry.path, contentDir);

@@ -237,10 +237,10 @@ export const CONFIG_SCHEMA = {
               description: "Content directory path",
             },
             extra_media_types: {
-              type: "object",
-              additionalProperties: { type: "string" },
-              description: "File types to serve next to content besides the built-in ones, " +
-                "as extension to MIME type",
+              type: "array",
+              items: { type: "string" },
+              description: "File extensions to serve next to content, as downloads, " +
+                "besides the built-in media types",
             },
           },
         },

@@ -4,7 +4,7 @@ import type { BootstrapResult } from "./bootstrap.ts";
 import type { HttpCacheRule } from "../config/types.ts";
 import type { PageCache } from "../cache/mod.ts";
 import { isMediaFile } from "../content/path-utils.ts";
-import { needsSandbox, resolveMediaTypes } from "../content/media-types.ts";
+import { resolveMediaTypes } from "../content/media-types.ts";
 import { mediaBodyResponse } from "../routing/media-response.ts";
 import { stripLangPrefix, unprefixedAuthPath } from "../routing/link-rewriter.ts";
 import {
@@ -201,7 +201,10 @@ export function registerContentCatchAll(
             };
             // Sandbox HTML/SVG media so user-uploaded content can't read
             // admin cookies or hit same-origin endpoints. See HIGH-12, HIGH-13.
-            if (needsSandbox(media.contentType)) {
+            if (
+              media.contentType.includes("text/html") ||
+              media.contentType.includes("image/svg+xml")
+            ) {
               headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups";
               headers["X-Frame-Options"] = "SAMEORIGIN";
             }
