@@ -9,6 +9,7 @@ import { assertEquals } from "@std/assert";
 import * as P from "@dune/plugin-api";
 import { dirPathToRoute, isMediaFile, parseContentFilename } from "../../src/content/path-utils.ts";
 import { getMimeType } from "../../src/content/page-loader.ts";
+import { MEDIA_TYPES } from "../../src/content/media-types.ts";
 import { buildPageTitle } from "../../src/content/types.ts";
 import { isRtl } from "../../src/i18n/rtl.ts";
 import { ADMIN_ROLE_RANK, highestAdminRole } from "../../src/auth/authz-schema.ts";
@@ -74,6 +75,7 @@ Deno.test("plugin-api isMediaFile and getMimeType agree with core", () => {
       "noext",
       "x/y/z.WebP",
       ".hidden",
+      ...Object.keys(MEDIA_TYPES).map((ext) => `a${ext}`),
     ]
   ) {
     assertEquals(P.isMediaFile(name), isMediaFile(name), name);

@@ -4,6 +4,7 @@ import type { BootstrapResult } from "./bootstrap.ts";
 import type { HttpCacheRule } from "../config/types.ts";
 import type { PageCache } from "../cache/mod.ts";
 import { isMediaFile } from "../content/path-utils.ts";
+import { needsSandbox, resolveMediaTypes } from "../content/media-types.ts";
 import { mediaBodyResponse } from "../routing/media-response.ts";
 import { stripLangPrefix, unprefixedAuthPath } from "../routing/link-rewriter.ts";
 import {
@@ -102,6 +103,7 @@ export function registerContentCatchAll(
   // Who the admin is on this request comes from whichever plugin provides the
   // `editor.session` capability; with none, every visitor is anonymous here.
   const getAdminAuth = () => ctx.capabilities.get("editor.session") ?? null;
+  const { types: mediaTypes } = resolveMediaTypes(config.system.content.extra_media_types);
 
   // The request's editor preview, when it carries a session and that session may
   // edit. `resolve` is the (memoised) editor decision for this request.
@@ -159,7 +161,7 @@ export function registerContentCatchAll(
 
       // Serve co-located media before routing to the content handler.
       const lastSegment = url.pathname.split("/").pop() ?? "";
-      if (lastSegment && isMediaFile(lastSegment)) {
+      if (lastSegment && isMediaFile(lastSegment, mediaTypes)) {
         // Co-located media lives at its unprefixed route path; accept a
         // language-prefixed URL (/de/blog/doc.pdf) too. Gate on the real owner.
         const mediaPathname = stripLangPrefix(
@@ -199,10 +201,7 @@ export function registerContentCatchAll(
             };
             // Sandbox HTML/SVG media so user-uploaded content can't read
             // admin cookies or hit same-origin endpoints. See HIGH-12, HIGH-13.
-            if (
-              media.contentType.includes("text/html") ||
-              media.contentType.includes("image/svg+xml")
-            ) {
+            if (needsSandbox(media.contentType)) {
               headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups";
               headers["X-Frame-Options"] = "SAMEORIGIN";
             }

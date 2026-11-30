@@ -23,6 +23,12 @@ export interface SystemConfig {
      * Set to `[]` to disable TSX content entirely.
      */
     allow_tsx_format?: string[];
+    /**
+     * File types to serve next to content in addition to the built-in ones, as
+     * extension to MIME type. Page sources, YAML and code cannot be added.
+     * @example { dwg: "image/vnd.dwg" }
+     */
+    extra_media_types?: Record<string, string>;
   };
   images: {
     default_quality: number;

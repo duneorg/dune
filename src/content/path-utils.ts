@@ -10,6 +10,7 @@
  * @module
  */
 
+import { MEDIA_TYPES, type MediaTypes } from "./media-types.ts";
 import { dirname } from "@std/path";
 import type { ContentFormat } from "./types.ts";
 
@@ -21,25 +22,6 @@ const FORMAT_MAP: Record<string, ContentFormat> = {
 };
 
 /** Non-content file extensions (media, metadata, etc.) */
-const MEDIA_EXTENSIONS = new Set([
-  ".jpg",
-  ".jpeg",
-  ".png",
-  ".gif",
-  ".webp",
-  ".avif",
-  ".svg",
-  ".mp4",
-  ".webm",
-  ".ogg",
-  ".mp3",
-  ".wav",
-  ".pdf",
-  ".zip",
-  ".json",
-  ".csv",
-  ".html",
-]);
 
 /**
  * Parse a folder name into its components.
@@ -197,12 +179,15 @@ export function isContentFile(name: string): boolean {
 }
 
 /**
- * Check if a filename is a media file.
+ * Whether a file name is a media file. `types` is what the site serves (see
+ * `resolveMediaTypes`); a type the site added never matches a dot file.
  */
-export function isMediaFile(name: string): boolean {
+export function isMediaFile(name: string, types: MediaTypes = MEDIA_TYPES): boolean {
   const dotIndex = name.lastIndexOf(".");
   if (dotIndex === -1) return false;
-  return MEDIA_EXTENSIONS.has(name.slice(dotIndex).toLowerCase());
+  const ext = name.slice(dotIndex).toLowerCase();
+  if (!Object.hasOwn(types, ext)) return false;
+  return Object.hasOwn(MEDIA_TYPES, ext) || !name.startsWith(".");
 }
 
 /**

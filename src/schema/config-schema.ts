@@ -236,6 +236,12 @@ export const CONFIG_SCHEMA = {
               default: "content",
               description: "Content directory path",
             },
+            extra_media_types: {
+              type: "object",
+              additionalProperties: { type: "string" },
+              description: "File types to serve next to content besides the built-in ones, " +
+                "as extension to MIME type",
+            },
           },
         },
         page_cache: {

@@ -26,6 +26,7 @@ import type {
   TemplateComponent,
 } from "./types.ts";
 import { dirPathToRoute, effectiveOrder, isMediaFile } from "./path-utils.ts";
+import { MEDIA_TYPES, type MediaTypes } from "./media-types.ts";
 
 /** Options for {@link loadPage}. */
 export interface PageLoaderOptions {
@@ -46,6 +47,8 @@ export interface PageLoaderOptions {
   /** Hook registry — fires onMediaDiscovered here, and threaded into the
    *  RenderContext so format handlers can fire onMarkdownProcess/onMarkdownProcessed. */
   hooks?: import("../hooks/types.ts").HookRegistry;
+  /** The media types the site serves (default: the built-in ones). */
+  mediaTypes?: MediaTypes;
 }
 
 /**
@@ -93,6 +96,7 @@ export async function loadPage(
     contentDir,
     index.sourcePath,
     (options.site?.basePath ?? "") + contentDirRoute,
+    options.mediaTypes,
   );
   if (options.hooks) {
     await options.hooks.fire("onMediaDiscovered", { media, page: index });
@@ -282,6 +286,7 @@ async function discoverMedia(
   contentDir: string,
   sourcePath: string,
   dirRoute: string,
+  types?: MediaTypes,
 ): Promise<MediaFile[]> {
   const dir = join(contentDir, dirname(sourcePath));
   const media: MediaFile[] = [];
@@ -290,13 +295,13 @@ async function discoverMedia(
     const entries = await storage.list(dir);
     for (const entry of entries) {
       if (!entry.isFile) continue;
-      if (!isMediaFile(entry.name)) continue;
+      if (!isMediaFile(entry.name, types)) continue;
 
       const mediaPath = join(dir, entry.name);
       const stat = await storage.stat(mediaPath);
 
       // Determine MIME type from extension
-      const mimeType = getMimeType(entry.name);
+      const mimeType = getMimeType(entry.name, types);
 
       // Build the served URL using the route-based path
       const url = `${dirRoute}/${entry.name}`;
@@ -392,30 +397,10 @@ function lazyOnce<T>(fn: () => Promise<T>): () => Promise<T> {
 }
 
 /**
- * Basic MIME type lookup by filename (or path) extension.
- * Exported so callers (e.g. core/engine.ts serveMedia) can reuse
- * the single source-of-truth table instead of maintaining a duplicate.
+ * MIME type by filename (or path) extension, `application/octet-stream` when
+ * unknown. `types` is what the site serves.
  */
-export function getMimeType(filename: string): string {
+export function getMimeType(filename: string, types: MediaTypes = MEDIA_TYPES): string {
   const ext = extname(filename).toLowerCase();
-  const types: Record<string, string> = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".avif": "image/avif",
-    ".svg": "image/svg+xml",
-    ".mp4": "video/mp4",
-    ".webm": "video/webm",
-    ".ogg": "video/ogg",
-    ".mp3": "audio/mpeg",
-    ".wav": "audio/wav",
-    ".pdf": "application/pdf",
-    ".zip": "application/zip",
-    ".json": "application/json",
-    ".csv": "text/csv",
-    ".html": "text/html",
-  };
-  return types[ext] ?? "application/octet-stream";
+  return Object.hasOwn(types, ext) ? types[ext] : "application/octet-stream";
 }
