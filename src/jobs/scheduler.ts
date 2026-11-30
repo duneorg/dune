@@ -1,5 +1,5 @@
 import { matchesCron, nextRunAfter, toDenoCron } from "./cron.ts";
-import type { JobContext, JobDefinition, JobState } from "./types.ts";
+import type { JobContext, JobDefinition, JobRunResult, JobState } from "./types.ts";
 import type { StorageAdapter } from "../storage/types.ts";
 import { logger } from "../core/logger.ts";
 
@@ -7,6 +7,12 @@ const TICK_INTERVAL_MS = 60_000; // 1 minute
 
 /** Default per-job timeout when JobDefinition.timeoutMs is unset. */
 export const DEFAULT_JOB_TIMEOUT_MS = 10 * 60_000; // 10 minutes
+
+/**
+ * How long past its timeout a run may still read "running": covers the final
+ * state write and clock differences between hosts sharing the state.
+ */
+const STALE_GRACE_MS = 60_000;
 
 export interface JobSchedulerConfig {
   definitions: JobDefinition[];
@@ -72,6 +78,9 @@ function cronName(job: string, namespace?: string): string {
  * previously blocked every future scheduled run of that job until process
  * restart. ctx.signal is aborted on timeout for handlers that cooperate
  * (e.g. pass it to fetch()); JS has no true cancellation otherwise.
+ * A "running" state also expires: if the process dies mid-run, the next
+ * trigger after the run's timeout plus a minute of grace starts the job again.
+ * Until then it is skipped, as another process may be running it.
  * Multi-process warning: emitted at startup when workers > 1.
  */
 export class JobScheduler {
@@ -163,9 +172,17 @@ export class JobScheduler {
 
   /** Manually trigger a job by name regardless of schedule. */
   async run(name: string): Promise<void> {
+    await this.runWithResult(name);
+  }
+
+  /**
+   * Like {@link run}, but resolves with how the run ended. Rejects only for an
+   * unknown name; a failed or skipped run is reported in the result.
+   */
+  async runWithResult(name: string): Promise<JobRunResult> {
     const def = this.definitions.get(name);
     if (!def) throw new Error(`Unknown job: "${name}"`);
-    await this.executeJob(def);
+    return await this.executeJob(def);
   }
 
   /** Get the current state for all registered jobs. */
@@ -221,11 +238,21 @@ export class JobScheduler {
     }
   }
 
-  private async executeJob(def: JobDefinition): Promise<void> {
+  private async executeJob(def: JobDefinition): Promise<JobRunResult> {
     const state = await this.readState(def);
+    const timeoutMs = def.timeoutMs ?? this.defaultTimeoutMs;
     if (state.status === "running") {
-      this.context.logger.warn("jobs.already_running", { job: def.name });
-      return;
+      // The deadline of that run, which may have had another timeout than ours.
+      const startedAt = state.lastRun ?? 0;
+      const staleAt = startedAt + (state.timeoutMs ?? timeoutMs) + STALE_GRACE_MS;
+      if (Date.now() < staleAt) {
+        this.context.logger.warn("jobs.already_running", { job: def.name });
+        return { status: "skipped", startedAt, staleAt };
+      }
+      this.context.logger.warn("jobs.stale_run_recovered", {
+        job: def.name,
+        lastRun: state.lastRun,
+      });
     }
 
     const startedAt = Date.now();
@@ -233,9 +260,9 @@ export class JobScheduler {
       ...state,
       status: "running",
       lastRun: startedAt,
+      timeoutMs,
     });
 
-    const timeoutMs = def.timeoutMs ?? this.defaultTimeoutMs;
     const controller = new AbortController();
     const jobContext: JobContext = { ...this.context, signal: controller.signal };
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -257,6 +284,7 @@ export class JobScheduler {
         status: "idle",
         lastError: null,
       });
+      return { status: "completed" };
     } catch (err) {
       clearTimeout(timer);
       const msg = err instanceof Error ? err.message : String(err);
@@ -269,6 +297,7 @@ export class JobScheduler {
         lastError: msg,
       });
       this.context.logger.error("jobs.handler_failed", { job: def.name, error: msg });
+      return { status: "failed", error: msg };
     }
   }
 

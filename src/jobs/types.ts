@@ -94,4 +94,21 @@ export interface JobState {
   status: "idle" | "running" | "errored";
   /** Error message from the most recent failed run, or null. */
   lastError: string | null;
+  /**
+   * Timeout of the run in progress, recorded while `status` is `"running"` so
+   * that any scheduler sharing this state knows when the run must be over.
+   */
+  timeoutMs?: number;
 }
+
+/** How a manually triggered run ended. */
+export type JobRunResult =
+  /** The handler finished. */
+  | { status: "completed" }
+  /** The handler threw or exceeded its timeout. */
+  | { status: "failed"; error: string }
+  /**
+   * The handler was not called: a run is already in progress. If it never
+   * reports back, a trigger from `staleAt` (ms timestamp) on replaces it.
+   */
+  | { status: "skipped"; startedAt: number; staleAt: number };

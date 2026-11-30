@@ -9,6 +9,13 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **A job interrupted mid-run runs again.** If the process died during a run, the persisted `running` state blocked every later run until the state file was deleted. It now expires one minute after the run's timeout. (#202)
+- **`dune jobs:run` reports failures.** It printed "Done" and exited 0 when the handler threw, timed out or was skipped as already running. It now exits 1. New: `JobScheduler.runWithResult()` resolves with the outcome (`JobRunResult`); `run()` is unchanged.
+
 ## [0.37.2] — 2026-11-30
 
 ### Upgrading from 0.37.1
