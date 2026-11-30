@@ -9,6 +9,12 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **WebSockets open on multisite sites routed by `pathPrefix` (#207).** Stripping the prefix rebuilt the request, so `Deno.upgradeWebSocket()` answered 101 and never took over the connection. An upgrade now reaches the site as the original request, with the prefix removed from its `url`. A site with `auth:` also needs #200 fixed.
+
 ## [0.37.2] — 2026-11-30
 
 ### Upgrading from 0.37.1
