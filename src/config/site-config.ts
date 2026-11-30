@@ -162,25 +162,26 @@ export interface SiteConfig {
    * After each content rebuild, Dune purges affected routes from the CDN edge
    * cache so visitors see updated content without waiting for TTL expiry.
    *
-   * @example Cloudflare
+   * Provider IDs and keys (not `base_url` or `purge_url`) may be `"$VAR"`
+   * environment references.
+   *
+   * @example Cloudflare (`config/site.yaml`)
    * ```yaml
-   * site:
-   *   cdn:
-   *     provider: cloudflare
-   *     base_url: https://example.com
-   *     cloudflare:
-   *       zoneId: "$CF_ZONE_ID"
-   *       apiToken: "$CF_API_TOKEN"
+   * cdn:
+   *   provider: cloudflare
+   *   base_url: https://example.com
+   *   cloudflare:
+   *     zoneId: "$CF_ZONE_ID"
+   *     apiToken: "$CF_API_TOKEN"
    * ```
    *
    * @example BunnyCDN
    * ```yaml
-   * site:
-   *   cdn:
-   *     provider: bunny
-   *     base_url: https://example.com
-   *     bunny:
-   *       apiKey: "$BUNNY_API_KEY"
+   * cdn:
+   *   provider: bunny
+   *   base_url: https://example.com
+   *   bunny:
+   *     apiKey: "$BUNNY_API_KEY"
    * ```
    */
   cdn?: {
@@ -269,7 +270,7 @@ export interface SiteConfig {
      * with `?error=`. The page at this path is never gated by `default_roles`.
      */
     login_path?: string;
-    /** OAuth provider credentials. */
+    /** OAuth provider credentials. `client_id` and `client_secret` support "$ENV_VAR" expansion. */
     providers?: {
       github?: { client_id: string; client_secret: string };
       google?: { client_id: string; client_secret: string };
@@ -436,6 +437,7 @@ export interface SiteConfig {
       /** Supports "$ENV_VAR" expansion */
       pass: string;
     };
+    /** `apiKey` supports "$ENV_VAR" expansion (all three providers). */
     resend?: { apiKey: string };
     postmark?: { apiKey: string };
     sendgrid?: { apiKey: string };

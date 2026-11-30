@@ -35,11 +35,13 @@ auth:
   session_lifetime: 604800  # seconds (7 days) — flat field, default 2592000 (30 days)
   providers:
     github:
-      client_id: "${GITHUB_CLIENT_ID}"
-      client_secret: "${GITHUB_CLIENT_SECRET}"
+      client_id: "$GITHUB_CLIENT_ID"
+      client_secret: "$GITHUB_CLIENT_SECRET"
 ```
 
 **There is no `session.secret`/`SESSION_SECRET` config anywhere in the real auth system.** Sessions are opaque server-tracked IDs, not signed/encrypted cookies — nothing reads a signing secret. By default they're stored under `{runtime_dir}/site-sessions/` (`system.runtime_dir`, default `.dune/admin`), using the same `SessionStore` mechanism (local/KV/Redis) admin sessions use — set `system.session_store` to switch backends; see `src/session/mod.ts`. See Gotchas.
+
+**Environment references:** `client_id` and `client_secret` take `"$VAR"` (no braces: `${VAR}` is not recognised). If the variable is unset or empty, that provider is not mounted (its routes 404) and `auth.provider.misconfigured` is logged.
 
 ### With persistent user records + magic link
 
@@ -49,8 +51,8 @@ auth:
   user_store: local         # JSON files at data/users/ + by-email/ index — the same store @dune/plugin-admin's admin accounts live in
   providers:
     github:
-      client_id: "${GITHUB_CLIENT_ID}"
-      client_secret: "${GITHUB_CLIENT_SECRET}"
+      client_id: "$GITHUB_CLIENT_ID"
+      client_secret: "$GITHUB_CLIENT_SECRET"
     magic_link:
       enabled: true          # passwordless — requires email config (see dune-email skill)
 ```
