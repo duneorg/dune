@@ -162,25 +162,26 @@ export interface SiteConfig {
    * After each content rebuild, Dune purges affected routes from the CDN edge
    * cache so visitors see updated content without waiting for TTL expiry.
    *
-   * @example Cloudflare
+   * Provider IDs and keys (not `base_url` or `purge_url`) may be `"$VAR"`
+   * environment references.
+   *
+   * @example Cloudflare (`config/site.yaml`)
    * ```yaml
-   * site:
-   *   cdn:
-   *     provider: cloudflare
-   *     base_url: https://example.com
-   *     cloudflare:
-   *       zoneId: "$CF_ZONE_ID"
-   *       apiToken: "$CF_API_TOKEN"
+   * cdn:
+   *   provider: cloudflare
+   *   base_url: https://example.com
+   *   cloudflare:
+   *     zoneId: "$CF_ZONE_ID"
+   *     apiToken: "$CF_API_TOKEN"
    * ```
    *
    * @example BunnyCDN
    * ```yaml
-   * site:
-   *   cdn:
-   *     provider: bunny
-   *     base_url: https://example.com
-   *     bunny:
-   *       apiKey: "$BUNNY_API_KEY"
+   * cdn:
+   *   provider: bunny
+   *   base_url: https://example.com
+   *   bunny:
+   *     apiKey: "$BUNNY_API_KEY"
    * ```
    */
   cdn?: {

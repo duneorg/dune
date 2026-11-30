@@ -1,8 +1,10 @@
 name: Comment released issues
 
 # Reusable workflow: after a successful JSR publish, find every issue closed
-# by a commit since the previous tag and post a "Released in vX.Y.Z" comment
-# on it. Issues already close at PR-merge time via GitHub's own closing
+# since the previous tag and post a "Released in vX.Y.Z" comment on it. Issues
+# are found two ways: those the merged pull requests behind the commits close
+# (squash merges leave the PR description out of the commit message), and
+# closing keywords in the commit messages themselves. Issues already close at PR-merge time via GitHub's own closing
 # keywords (Fixes/Closes/Resolves) — this doesn't change that. The point is
 # that closing on merge doesn't notify anyone watching the issue that the fix
 # actually shipped; a comment on an already-closed issue does.
@@ -15,6 +17,10 @@ name: Comment released issues
 # no "oops, retract that announcement" case to worry about on the other
 # side either.
 #
+# The job takes the permissions the caller grants; it needs contents: read,
+# pull-requests: read and issues: write. The caller's token can only comment in
+# its own repository, so a reference to another repo's issue ends in a warning.
+#
 # Usage from another repo's publish workflow:
 #
 #   comment-issues:
@@ -24,7 +30,10 @@ name: Comment released issues
 #       tag: ${{ github.ref_name }}
 #       tag-pattern: "v*"          # or "{slug}-v*" for dune-themes' per-package tags
 #       version: "1.2.3"           # bare version to put in the comment
-#     secrets: inherit
+#     permissions:
+#       contents: read
+#       pull-requests: read
+#       issues: write
 
 on:
   workflow_call:
@@ -45,9 +54,8 @@ on:
 jobs:
   comment:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
+    # No `permissions:` here on purpose: requesting one a caller does not grant
+    # would stop that caller's whole workflow, publish included, from starting.
     steps:
       - uses: actions/checkout@v7
         with:
@@ -61,38 +69,86 @@ jobs:
           VERSION: ${{ inputs.version }}
           REPO: ${{ github.repository }}
         run: |
-          set -e
+          set -euo pipefail
 
           PREV_TAG=$(git tag --sort=-creatordate --list "$TAG_PATTERN" | grep -v -x "$TAG" | head -1 || true)
           if [ -z "$PREV_TAG" ]; then
             echo "No earlier tag matches '$TAG_PATTERN' — first release in this series, nothing to diff."
             exit 0
           fi
-          echo "Diffing ${PREV_TAG}..${TAG} for closing-keyword issue references"
+          echo "Looking for issues closed in ${PREV_TAG}..${TAG}"
+          failed=0
 
-          # GitHub's closing keywords: close/closes/closed, fix/fixes/fixed,
-          # resolve/resolves/resolved — each optionally followed by an
-          # "owner/repo#" prefix (needed since e.g. a duneorg/getdune commit
-          # can close a duneorg/dune issue), then a bare #N.
-          REFS=$(git log "${PREV_TAG}..${TAG}" --format=%B \
+          # 1. GitHub's closing keywords in commit messages: close/closes/closed,
+          # fix/fixes/fixed, resolve/resolves/resolved, each followed by #N or
+          # owner/repo#N. A bare #N means this repo.
+          MESSAGE_REFS=$(git log "${PREV_TAG}..${TAG}" --format=%B \
             | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' \
             | grep -oE '([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' \
-            | sort -u || true)
+            | sed "s|^#|${REPO}#|" || true)
 
-          if [ -z "$REFS" ]; then
-            echo "No closing-keyword issue references found in ${PREV_TAG}..${TAG}"
-            exit 0
-          fi
-
-          echo "$REFS" | while IFS= read -r ref; do
-            issue_num="${ref##*#}"
-            if [[ "$ref" == */* ]]; then
-              target_repo="${ref%%#*}"
+          # 2. The issues closed by the merged pull requests behind the commits.
+          PRS=""
+          for sha in $(git rev-list "${PREV_TAG}..${TAG}"); do
+            if found=$(gh api "repos/${REPO}/commits/${sha}/pulls" \
+              --jq '.[] | select(.merged_at != null and .base.repo.full_name == env.REPO) | .number'); then
+              PRS+="${found}"$'\n'
             else
-              target_repo="$REPO"
-            fi
-            echo "Commenting on ${target_repo}#${issue_num}: Released in v${VERSION}"
-            if ! gh issue comment "$issue_num" --repo "$target_repo" --body "Released in v${VERSION}"; then
-              echo "::warning::Failed to comment on ${target_repo}#${issue_num} — it may not exist, may be a PR rather than an issue, or the repo may be private/inaccessible."
+              echo "::warning::Could not look up the pull requests of commit ${sha}"
+              failed=1
             fi
           done
+          PRS=$(echo "$PRS" | sed '/^$/d' | sort -un)
+          echo "Merged pull requests: $(echo $PRS)"
+
+          PR_REFS=""
+          for pr in $PRS; do
+            if found=$(gh api graphql -F owner="${REPO%/*}" -F name="${REPO#*/}" -F pr="$pr" -f query='
+                query($owner: String!, $name: String!, $pr: Int!) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $pr) {
+                      closingIssuesReferences(first: 50) {
+                        nodes { number repository { nameWithOwner } }
+                      }
+                    }
+                  }
+                }' --jq '.data.repository.pullRequest.closingIssuesReferences.nodes[]
+                  | "\(.repository.nameWithOwner)#\(.number)"'); then
+              PR_REFS+="${found}"$'\n'
+            else
+              echo "::warning::Could not read the issues closed by pull request #${pr}"
+              failed=1
+            fi
+          done
+
+          REFS=$(printf '%s\n%s\n' "$MESSAGE_REFS" "$PR_REFS" | sed '/^$/d' | sort -u)
+          echo "Closed issues from commit messages: $(echo ${MESSAGE_REFS:-none})"
+          echo "Closed issues from pull requests: $(echo ${PR_REFS:-none})"
+
+          if [ -z "$REFS" ]; then
+            echo "::notice::No closed issues found in ${PREV_TAG}..${TAG}; nothing to comment on."
+          fi
+
+          for ref in $REFS; do
+            issue_num="${ref##*#}"
+            target_repo="${ref%%#*}"
+            body="Released in v${VERSION}"
+            # Elsewhere the version alone does not say what was released.
+            if [ "$target_repo" != "$REPO" ]; then body="${body} (${REPO})"; fi
+
+            if ! existing=$(gh api --paginate "repos/${target_repo}/issues/${issue_num}/comments" --jq '.[].body'); then
+              echo "::warning::Could not read the comments of ${ref}; not commenting."
+              continue
+            fi
+            if grep -qxF "$body" <<< "${existing//$'\r'/}"; then
+              echo "${ref} already says \"${body}\""
+              continue
+            fi
+            echo "Commenting on ${ref}: ${body}"
+            if ! gh issue comment "$issue_num" --repo "$target_repo" --body "$body"; then
+              echo "::warning::Failed to comment on ${ref} — it may not exist, may be a PR rather than an issue, or may be in a repo this token cannot write to."
+            fi
+          done
+
+          # A lookup that failed may have hidden an issue: show it as a failure.
+          exit "$failed"
