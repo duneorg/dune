@@ -54,6 +54,8 @@ import { sectionRegistry } from "../sections/registry.ts";
 import type { SectionRegistry } from "../sections/registry.ts";
 import { createCdnProvider } from "../cdn/providers/mod.ts";
 import { CdnManager } from "../cdn/manager.ts";
+import { publicPaths } from "../cdn/purge-paths.ts";
+import { detectHomeSlug } from "../content/index-builder.ts";
 import { type ContentApi, createContentApi } from "../content/api.ts";
 import { resolve, toFileUrl } from "@std/path";
 import { initLogger, logger } from "../core/logger.ts";
@@ -748,22 +750,40 @@ export async function bootstrap(
     serviceName: config.system.tracing?.service_name ?? "dune",
   });
 
-  // 16. CDN cache invalidation — purge affected routes after every rebuild.
+  // 16. CDN cache invalidation — purge affected addresses after every rebuild.
   const cdnProvider = createCdnProvider(config.site.cdn);
-  if (cdnProvider && config.site.cdn?.base_url) {
+  if (cdnProvider && !config.site.cdn?.base_url) {
+    logger.warn("cdn.purge.disabled", {
+      provider: cdnProvider.name,
+      reason: "cdn.base_url is not set, so nothing is purged after rebuilds",
+    });
+  } else if (cdnProvider && config.site.cdn?.base_url) {
     const cdnManager = new CdnManager({
       provider: cdnProvider,
       baseUrl: config.site.cdn.base_url,
     });
+    const currentPaths = () =>
+      publicPaths(engine.pages, {
+        homeSlug: config.site.home ?? detectHomeSlug(engine.pages),
+        supportedLanguages: config.system.languages?.supported,
+        defaultLanguage: config.system.languages?.default,
+        includeDefaultInUrl: config.system.languages?.include_default_in_url,
+      });
+    // Addresses the CDN may hold from before the next rebuild: a deleted, moved
+    // or unpublished page is only known from the index being replaced.
+    let cachedPaths = currentPaths();
     hooks.on("onRebuild", async () => {
       try {
-        // Purge all known public routes after a full rebuild.
         // Engine pages are already updated by the time onRebuild fires.
-        const routes = engine.pages.map((p) => p.route);
-        await cdnManager.purgeRoutes(routes);
+        const current = currentPaths();
+        const paths = [...new Set([...cachedPaths, ...current])];
+        // Kept until the purge succeeds, so a failed one is retried next time.
+        cachedPaths = new Set(paths);
+        await cdnManager.purgeRoutes(paths);
+        cachedPaths = current;
         if (config.system.debug) {
           logger.debug("cdn.purge.completed", {
-            routes: routes.length,
+            routes: paths.length,
             provider: cdnProvider.name,
           });
         }

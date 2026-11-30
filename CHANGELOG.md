@@ -9,6 +9,14 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **CDN purging after a rebuild reaches the addresses visitors use (#210).** The home page is purged at `/`, multilingual pages under their language prefix (including `/{lang}/...` addresses that show the default-language page for want of a translation), and deleted, moved or unpublished pages at their old address. Multilingual sites send more URLs per rebuild than before. A `cdn.provider` without `cdn.base_url` now logs `cdn.purge.disabled` at startup.
+
+---
+
 ## [0.37.2] — 2026-11-30
 
 ### Upgrading from 0.37.1
