@@ -11,7 +11,6 @@ import {
   checkRoles,
   enforceRoles,
   filterAccessibleEntries,
-  findPageForMediaUrl,
   isPublicIndexEntry,
   navigationForRequest,
   parseRolesSpec,
@@ -292,21 +291,6 @@ Deno.test("filterAccessibleEntries: drops gated rows, keeps public", async () =>
   assertEquals(visible.map((p) => p.route), ["/", "/blog"]);
 });
 
-Deno.test("findPageForMediaUrl: longest matching route prefix", () => {
-  const pages = [
-    { route: "/blog", gated: false },
-    { route: "/blog/hello", gated: true, roles: "member" },
-  ];
-  const owner = findPageForMediaUrl(pages, "/blog/hello/cover.jpg");
-  assertEquals(owner?.route, "/blog/hello");
-});
-
-Deno.test("findPageForMediaUrl: home page owns single-segment media", () => {
-  const pages = [{ route: "/", gated: true, roles: "member" }];
-  const owner = findPageForMediaUrl(pages, "/secret.pdf");
-  assertEquals(owner?.route, "/");
-});
-
 Deno.test("navigationForRequest: no req keeps only public entries", async () => {
   const { nav, navAll } = await navigationForRequest(undefined, [
     { route: "/", depth: 0, gated: false },
@@ -321,7 +305,7 @@ Deno.test("navigationForRequest: no req keeps only public entries", async () => 
 
 import {
   denialForIndexEntry,
-  findPagesForContentMediaPath,
+  findPagesForContentPath,
   mediaDenialResponse,
   parseRolesDirective,
   siteDefaultGate,
@@ -349,37 +333,37 @@ Deno.test("parseRolesDirective: absent, public, gate, malformed", () => {
   assertEquals(parseRolesDirective(""), { kind: "inherit" });
 });
 
-Deno.test("findPagesForContentMediaPath: owner is the file's folder, else the nearest ancestor", () => {
+Deno.test("findPagesForContentPath: owner is the file's folder, else the nearest ancestor", () => {
   const pages = [
     { sourcePath: "05.caux/default.md", gated: true },
     { sourcePath: "05.caux/default.de.md", gated: true },
     { sourcePath: "06.history/default.md", gated: false },
   ];
   assertEquals(
-    findPagesForContentMediaPath(pages, "05.caux/audio.mp3").length,
+    findPagesForContentPath(pages, "05.caux/audio.mp3").length,
     2,
   );
   assertEquals(
-    findPagesForContentMediaPath(pages, "05.caux/files/deep/doc.pdf").length,
+    findPagesForContentPath(pages, "05.caux/files/deep/doc.pdf").length,
     2,
   );
   assertEquals(
-    findPagesForContentMediaPath(pages, "06.history/a%20b.png")[0].sourcePath,
+    findPagesForContentPath(pages, "06.history/a b.png")[0].sourcePath,
     "06.history/default.md",
   );
-  assertEquals(findPagesForContentMediaPath(pages, "logo.png"), []);
-  assertEquals(findPagesForContentMediaPath(pages, "99.none/x.png"), []);
+  assertEquals(findPagesForContentPath(pages, "logo.png"), []);
+  assertEquals(findPagesForContentPath(pages, "99.none/x.png"), []);
 });
 
-Deno.test("findPagesForContentMediaPath: a replaced page array is looked up afresh", () => {
+Deno.test("findPagesForContentPath: a replaced page array is looked up afresh", () => {
   const first = [{ sourcePath: "05.a/default.md", gated: true }];
-  assertEquals(findPagesForContentMediaPath(first, "05.a/x.png").length, 1);
+  assertEquals(findPagesForContentPath(first, "05.a/x.png").length, 1);
   // Same array again (cached map) gives the same answer
-  assertEquals(findPagesForContentMediaPath(first, "05.a/x.png").length, 1);
+  assertEquals(findPagesForContentPath(first, "05.a/x.png").length, 1);
   // The engine swaps in a new array on re-index; the old cache must not leak
   const second = [{ sourcePath: "06.b/default.md", gated: false }];
-  assertEquals(findPagesForContentMediaPath(second, "05.a/x.png"), []);
-  assertEquals(findPagesForContentMediaPath(second, "06.b/x.png").length, 1);
+  assertEquals(findPagesForContentPath(second, "05.a/x.png"), []);
+  assertEquals(findPagesForContentPath(second, "06.b/x.png").length, 1);
 });
 
 Deno.test("siteDefaultGate: a gate for gating defaults, null otherwise", () => {

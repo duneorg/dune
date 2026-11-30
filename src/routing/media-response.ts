@@ -77,3 +77,10 @@ export function mediaBodyResponse(
   headers["Content-Length"] = String(media.size);
   return new Response(media.data as BodyInit, { headers });
 }
+
+/** A copy of `res` that no shared or browser cache may keep. */
+export function privateResponse(res: Response): Response {
+  const headers = new Headers(res.headers);
+  headers.set("Cache-Control", "private, no-store");
+  return new Response(res.body, { status: res.status, headers });
+}

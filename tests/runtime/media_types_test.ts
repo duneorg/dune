@@ -149,7 +149,18 @@ content:
     "docs/page.htm": "<script></script>",
     "docs/page.xml": "<x/>",
     "docs/tool.js": "alert(1)",
+    "docs/_drafts/old.dwg": "draft",
+    "docs/_drafts/old.docx": "draft",
   }, async (req) => {
+    const legacy = await req("/content-media/docs/plan.dwg");
+    assertEquals(legacy.status, 200);
+    await legacy.body?.cancel();
+    for (const path of ["/docs/_drafts/old.dwg", "/content-media/docs/_drafts/old.docx"]) {
+      const res = await req(path);
+      assertEquals(res.status, 404, path);
+      await res.body?.cancel();
+    }
+
     assertStringIncludes(await (await req("/docs/")).text(), 'href="/docs/plan.dwg"');
 
     for (const name of ["plan.dwg", "track.GPX", "notes.pl.dwg"]) {

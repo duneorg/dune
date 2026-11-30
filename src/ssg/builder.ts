@@ -29,7 +29,9 @@ import { detectHomeSlug } from "../content/index-builder.ts";
 import { MDX_ERROR_CLASS } from "../content/formats/mdx.ts";
 import type { SSGOptions, SSGResult } from "./types.ts";
 import type { PageIndex } from "../content/types.ts";
-import { findPageForMediaUrl } from "../auth/gating.ts";
+import { hidingPages, mediaGates, mediaOwners } from "../auth/media-access.ts";
+import { isServableMediaPath } from "../content/media-files.ts";
+import { type MediaTypes, resolveMediaTypes } from "../content/media-types.ts";
 import {
   type BuildManifest,
   hashFile,
@@ -39,17 +41,6 @@ import {
 } from "./manifest.ts";
 import { resolveCapabilities } from "../plugins/loader.ts";
 import { adminPrefixOf } from "../plugin-api/capabilities.ts";
-
-// ─── Constants ───────────────────────────────────────────────────────────────
-
-/** File extensions that identify content/config files (skip when copying media). */
-const CONTENT_EXTENSIONS = new Set([
-  "md",
-  "mdx",
-  "tsx",
-  "yaml",
-  "yml",
-]);
 
 // ─── Public API ──────────────────────────────────────────────────────────────
 
@@ -207,7 +198,12 @@ export async function buildStatic(
 
   let assetsWritten = 0;
   assetsWritten += await copyStaticAssets(root, outDir, engine, pluginAssetDirs, sharedThemesDir);
-  assetsWritten += await copyContentMedia(contentDirPath, outDir, engine.pages);
+  assetsWritten += await copyContentMedia(contentDirPath, outDir, {
+    pages: engine.pages,
+    defaultRoles: config.site.auth?.default_roles,
+    includeDrafts: opts.includeDrafts === true,
+    types: resolveMediaTypes(config.system.content.extra_media_types).types,
+  });
 
   // ── Hybrid config ─────────────────────────────────────────────────────────
 
@@ -483,24 +479,29 @@ async function copyStaticAssets(
   return count;
 }
 
+/** What decides whether a media file belongs in a static build. */
+interface MediaCopyRules {
+  pages: PageIndex[];
+  defaultRoles: unknown;
+  includeDrafts: boolean;
+  /** The media types the site serves. */
+  types: MediaTypes;
+}
+
 /**
  * Copy co-located media files to their route-based output paths.
  * e.g. content/04.blog/01.post/image.jpg → outDir/blog/post/image.jpg
+ *
+ * A static build serves everyone the same files, so role-gated media is left
+ * out, as is media of unpublished pages (unless drafts are being built).
  */
 async function copyContentMedia(
   contentRoot: string,
   outDir: string,
-  pages: PageIndex[],
+  rules: MediaCopyRules,
+  segments: string[] = [],
 ): Promise<number> {
-  return copyMediaWithRoutes(contentRoot, contentRoot, outDir, pages);
-}
-
-async function copyMediaWithRoutes(
-  src: string,
-  contentRoot: string,
-  outDir: string,
-  pages: PageIndex[],
-): Promise<number> {
+  const src = join(contentRoot, ...segments);
   let count = 0;
   try {
     const stat = await Deno.stat(src);
@@ -510,28 +511,17 @@ async function copyMediaWithRoutes(
   }
 
   for await (const entry of Deno.readDir(src)) {
-    const srcPath = join(src, entry.name);
+    const path = [...segments, entry.name];
     if (entry.isDirectory) {
-      count += await copyMediaWithRoutes(srcPath, contentRoot, outDir, pages);
-    } else if (entry.isFile) {
-      const ext = entry.name.split(".").pop()?.toLowerCase() ?? "";
-      if (
-        !CONTENT_EXTENSIONS.has(ext) && !entry.name.endsWith(".meta.yaml") &&
-        !entry.name.endsWith(".frontmatter.yaml")
-      ) {
-        // Compute the route prefix for this file's containing directory
-        const relDir = src.length > contentRoot.length ? src.slice(contentRoot.length + 1) : "";
-        const routePrefix = relDir
-          ? relDir.split("/").filter(Boolean).map((seg) => parseFolderName(seg).slug).join("/")
-          : "";
-        const destRelPath = routePrefix ? `${routePrefix}/${entry.name}` : entry.name;
-        const owner = findPageForMediaUrl(pages, `/${destRelPath}`);
-        if (owner?.gated) continue;
-        const destPath = join(outDir, destRelPath);
-        await ensureDir(dirname(destPath));
-        await Deno.copyFile(srcPath, destPath);
-        count++;
-      }
+      count += await copyContentMedia(contentRoot, outDir, rules, path);
+    } else if (entry.isFile && isServableMediaPath(path, rules.types)) {
+      const owners = mediaOwners(rules.pages, path.join("/"));
+      if (!rules.includeDrafts && hidingPages(rules.pages, owners).length > 0) continue;
+      if (mediaGates(owners, rules.defaultRoles).length > 0) continue;
+      const destPath = join(outDir, ...segments.map((s) => parseFolderName(s).slug), entry.name);
+      await ensureDir(dirname(destPath));
+      await Deno.copyFile(join(src, entry.name), destPath);
+      count++;
     }
   }
   return count;

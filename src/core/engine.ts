@@ -22,7 +22,7 @@ import type { FormatRegistry } from "../content/formats/registry.ts";
 import { buildIndex } from "../content/index-builder.ts";
 import type { IndexError } from "../content/index-builder.ts";
 import { createContentStorage, resolveContentDirPath } from "../content/content-root.ts";
-import { parseFolderName } from "../content/path-utils.ts";
+import { resolveMediaFile } from "../content/media-files.ts";
 import { getMimeType, loadPage as loadPageFromIndex } from "../content/page-loader.ts";
 import { resolveMediaTypes } from "../content/media-types.ts";
 import { IFRAME_SENDER_SCRIPT } from "../content/formats/media-resolve.ts";
@@ -133,6 +133,12 @@ export interface DuneEngine {
   loadPage(sourcePath: string): Promise<Page>;
   /** Serve a media file — returns the file bytes and MIME type */
   serveMedia(mediaPath: string): Promise<MediaResponse | null>;
+  /**
+   * The content-relative file a media URL path names, or null when it names no
+   * servable media file. {@link serveMedia} reads exactly this file, so access
+   * checks belong on the returned path.
+   */
+  resolveMedia(mediaPath: string): Promise<string | null>;
   /** Rebuild the content index (for dev mode / after changes) */
   rebuild(): Promise<void>;
   /**
@@ -528,6 +534,16 @@ export async function createDuneEngine(
     return { type: "not-found" };
   }
 
+  /** Find the file a media URL path names (see content/media-files.ts). */
+  function resolveMedia(mediaPath: string): Promise<string | null> {
+    return resolveMediaFile({
+      storage: contentStorage,
+      contentDir,
+      diskPath: resolveContentDirPath(config.system.content, storageRoot ?? Deno.cwd()),
+      types: mediaTypes,
+    }, mediaPath);
+  }
+
   /**
    * Serve a co-located media file.
    * mediaPath is like "02.blog/01.hello-world/cover.jpg"
@@ -535,22 +551,9 @@ export async function createDuneEngine(
   async function serveMedia(
     mediaPath: string,
   ): Promise<MediaResponse | null> {
-    // url.pathname preserves percent-encoding; decode before filesystem lookup
-    // so filenames with spaces or non-ASCII characters are found correctly.
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(mediaPath);
-    } catch {
-      return null; // malformed percent-encoding
-    }
-
-    // Resolve the media path to an actual filesystem path.
-    // Directory segments may be either:
-    //   - literal prefixed names ("04.einstieg") — backward compat
-    //   - clean slugs ("einstieg") — canonical going forward
-    // The filename (last segment) is always matched literally.
-    const resolved = await resolveMediaPath(decoded);
-    if (!resolved) return null;
+    const file = await resolveMedia(mediaPath);
+    if (!file) return null;
+    const resolved = join(contentDir, file);
 
     try {
       let data = await contentStorage.read(resolved);
@@ -576,64 +579,6 @@ export async function createDuneEngine(
     } catch {
       return null;
     }
-  }
-
-  /**
-   * Resolve a media path to an absolute filesystem path, accepting both
-   * numeric-prefixed directory names ("04.einstieg") and clean slugs
-   * ("einstieg"). The filename segment is matched literally. Returns null
-   * if the file cannot be located.
-   */
-  async function resolveMediaPath(decoded: string): Promise<string | null> {
-    // Guard against path traversal before any resolution.
-    // When contentDir is "." (content.src set — the site's storage root IS
-    // the content root), `join(".", x)` normalizes away the "./" prefix, so
-    // the `contentDir + "/"` prefix check below never matches even for
-    // legitimate paths. Check for upward escape directly in that case; the
-    // contentStorage adapter's own containment guard is the backstop either way.
-    const naive = join(contentDir, decoded);
-    const withinContentDir = contentDir === "."
-      ? naive === "." || (!naive.startsWith("../") && naive !== "..")
-      : naive === contentDir || naive.startsWith(contentDir + "/");
-    if (!withinContentDir) {
-      return null;
-    }
-
-    const segments = decoded.split("/").filter(Boolean);
-    let current = contentDir;
-
-    for (let i = 0; i < segments.length; i++) {
-      const segment = segments[i];
-      const isLast = i === segments.length - 1;
-      const candidate = join(current, segment);
-
-      // Fast path: exact match (handles prefixed paths and plain filenames).
-      if (await contentStorage.exists(candidate)) {
-        current = candidate;
-        continue;
-      }
-
-      // For directory segments only: scan for a numeric-prefixed entry whose
-      // slug matches the clean segment name ("einstieg" → "04.einstieg").
-      if (!isLast) {
-        try {
-          const entries = await contentStorage.list(current);
-          const match = entries.find(
-            (e) => e.isDirectory && parseFolderName(e.name).slug === segment,
-          );
-          if (match) {
-            current = join(current, match.name);
-            continue;
-          }
-        } catch {
-          // current directory doesn't exist or isn't listable
-        }
-      }
-
-      return null; // segment not found
-    }
-
-    return current === contentDir ? null : current;
   }
 
   /**
@@ -765,6 +710,7 @@ export async function createDuneEngine(
     resolve,
     loadPage,
     serveMedia,
+    resolveMedia,
 
     async rebuild() {
       await rebuild();

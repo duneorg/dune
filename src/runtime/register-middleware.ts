@@ -5,7 +5,7 @@ import type { HttpCacheRule } from "../config/types.ts";
 import type { PageCache } from "../cache/mod.ts";
 import { isMediaFile } from "../content/path-utils.ts";
 import { resolveMediaTypes } from "../content/media-types.ts";
-import { mediaBodyResponse } from "../routing/media-response.ts";
+import { mediaBodyResponse, privateResponse } from "../routing/media-response.ts";
 import { stripLangPrefix, unprefixedAuthPath } from "../routing/link-rewriter.ts";
 import {
   injectBasePath,
@@ -26,7 +26,7 @@ import { getUser } from "../auth/types.ts";
 import { runPluginResponseTransforms } from "../cli/response-transforms.ts";
 import { buildCacheControl, computeEtag, etagMatches, resolvePolicy } from "../cache/mod.ts";
 import { isRtl } from "../i18n/rtl.ts";
-import { canAccessIndexEntry, findPageForMediaUrl } from "../auth/gating.ts";
+import { checkMediaAccess } from "../auth/media-access.ts";
 
 type RenderJsx = (jsx: unknown, status?: number) => Promise<Response>;
 
@@ -105,6 +105,9 @@ export function registerContentCatchAll(
   const getAdminAuth = () => ctx.capabilities.get("editor.session") ?? null;
   const { types: mediaTypes } = resolveMediaTypes(config.system.content.extra_media_types);
 
+  const loadFrontmatter = async (sourcePath: string) =>
+    (await engine.loadPage(sourcePath)).frontmatter as Record<string, unknown>;
+
   // The request's editor preview, when it carries a session and that session may
   // edit. `resolve` is the (memoised) editor decision for this request.
   const draftPreview = async (
@@ -113,9 +116,7 @@ export function registerContentCatchAll(
   ): Promise<DraftPreview | undefined> => {
     const resolved = await resolve(req);
     if (!resolved.ok) return undefined;
-    return createDraftPreview(resolved.editor, async (sourcePath) => {
-      return (await engine.loadPage(sourcePath)).frontmatter as Record<string, unknown>;
-    });
+    return createDraftPreview(resolved.editor, loadFrontmatter);
   };
 
   // Plugin response transforms (admin bar and friends) for a content response.
@@ -168,8 +169,17 @@ export function registerContentCatchAll(
           url.pathname,
           config.system.languages?.supported ?? [],
         );
-        const owner = findPageForMediaUrl(engine.pages, mediaPathname);
-        if (owner && !(await canAccessIndexEntry(req, owner))) {
+        const mediaPath = mediaPathname.slice(1);
+        const file = await engine.resolveMedia(mediaPath);
+        const access = file
+          ? await checkMediaAccess(req, file, {
+            pages: engine.pages,
+            defaultRoles: config.site.auth?.default_roles,
+            resolveEditor,
+            loadFrontmatter,
+          })
+          : null;
+        if (access && access.kind !== "ok") {
           response = new Response("Not found", { status: 404 });
           metrics?.recordRequest(
             url.pathname,
@@ -178,25 +188,19 @@ export function registerContentCatchAll(
           );
           return response;
         }
-        const mediaPath = mediaPathname.slice(1);
-        const media = await engine.serveMedia(mediaPath);
-        if (media) {
-          const imageResult = await imageHandler(req);
+        const media = access ? await engine.serveMedia(mediaPath) : null;
+        if (access && media) {
+          // The image handler reads the path from the URL: give it the one
+          // that was just authorized, without any language prefix.
+          const mediaUrl = new URL(url);
+          mediaUrl.pathname = mediaPathname;
+          const imageResult = await imageHandler(new Request(mediaUrl, req));
           if (imageResult) {
-            if (owner?.gated) {
-              const headers = new Headers(imageResult.headers);
-              headers.set("Cache-Control", "private, no-store");
-              response = new Response(imageResult.body, {
-                status: imageResult.status,
-                headers,
-              });
-            } else {
-              response = imageResult;
-            }
+            response = access.restricted ? privateResponse(imageResult) : imageResult;
           } else {
             const headers: Record<string, string> = {
               "Content-Type": media.contentType,
-              "Cache-Control": owner?.gated ? "private, no-store" : "public, max-age=3600",
+              "Cache-Control": access.restricted ? "private, no-store" : "public, max-age=3600",
               "X-Content-Type-Options": "nosniff",
             };
             // Sandbox HTML/SVG media so user-uploaded content can't read

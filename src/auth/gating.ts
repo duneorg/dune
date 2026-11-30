@@ -501,11 +501,6 @@ export async function filterAccessibleEntries<T extends GatedIndexEntry>(
 }
 
 /**
- * Longest-prefix match from a media URL pathname (or `/`-prefixed dest path)
- * onto a page route. Used to apply the parent page's `roles:` gate before
- * serving or copying a co-located file.
- */
-/**
  * Filter a navigation list for a request. When `req` is absent (SSG, error
  * fallbacks), only public (ungated) entries remain.
  */
@@ -522,25 +517,18 @@ export async function navigationForRequest<
 }
 
 /**
- * Pages that own a co-located file addressed by its content-relative path
- * (the form `/content-media/<path>` uses, e.g. `05.caux/audio.mp3`).
+ * Pages that own a co-located file, given its content-relative file path (not
+ * URL-encoded), e.g. `05.caux/audio.mp3`.
  *
  * Returns every index entry (one per language) of the folder the file lives
  * in; when that folder has no page of its own, the nearest ancestor folder
- * that does. Empty when nothing owns the file, which then stays public, the
- * same as for a media URL with no owner on the route-based path.
+ * that does. Empty when nothing owns the file.
  */
-export function findPagesForContentMediaPath<
-  T extends GatedIndexEntry & { sourcePath: string },
->(pages: T[], mediaPath: string): T[] {
-  let rel = mediaPath;
-  try {
-    rel = decodeURIComponent(mediaPath);
-  } catch {
-    // Malformed escapes: look up the raw string; serveMedia will 404 anyway.
-  }
+export function findPagesForContentPath<
+  T extends { sourcePath: string },
+>(pages: T[], filePath: string): T[] {
   const byDir = pagesByDir(pages);
-  let dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+  let dir = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/")) : "";
   while (dir) {
     const owners = byDir.get(dir);
     if (owners) return owners;
@@ -581,30 +569,4 @@ function pagesByDir<T extends { sourcePath: string }>(
 export function siteDefaultGate(defaultRoles: unknown): GatedIndexEntry | null {
   const d = parseRolesDirective(defaultRoles);
   return d.kind === "gate" ? { gated: true, roles: d.spec } : null;
-}
-
-export function findPageForMediaUrl<T extends GatedIndexEntry & { route: string }>(
-  pages: T[],
-  pathname: string,
-): T | null {
-  const path = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-  let best: T | null = null;
-  let bestLen = -1;
-  for (const page of pages) {
-    if (!page.route) continue;
-    const route = page.route.length > 1 && page.route.endsWith("/")
-      ? page.route.slice(0, -1)
-      : page.route;
-    if (route === "/") continue;
-    if (path === route || path.startsWith(`${route}/`)) {
-      if (route.length > bestLen) {
-        best = page;
-        bestLen = route.length;
-      }
-    }
-  }
-  if (best) return best;
-  const home = pages.find((p) => p.route === "/" || p.route === "");
-  if (home && path.split("/").filter(Boolean).length === 1) return home;
-  return null;
 }

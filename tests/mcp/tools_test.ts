@@ -131,6 +131,7 @@ function makeEngine(pages: PageIndex[], resolveMap?: Map<string, Page>): DuneEng
       throw new Error("not implemented");
     },
     serveMedia: async () => null,
+    resolveMedia: async () => null,
     rebuild: async () => {},
     getAvailableThemes: async () => [],
     switchTheme: async () => {},

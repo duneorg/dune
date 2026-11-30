@@ -497,7 +497,7 @@ export async function createDuneApp(
   });
 
   // 8. Static file routes: favicon, robots.txt, /static/*, /themes/*, /plugins/*, /content-media/*
-  registerStaticRoutes(app, ctx, { root, dev, clientBundles, routes });
+  registerStaticRoutes(app, ctx, { root, dev, clientBundles, routes, resolveEditor });
 
   // 9. Content catch-all with ETag, page cache, compression, plugin transforms, RTL injection.
   registerContentCatchAll(app, ctx, {

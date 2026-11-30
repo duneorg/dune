@@ -3,12 +3,10 @@ import type { BootstrapResult } from "./bootstrap.ts";
 import { servePluginAsset, serveStaticFile, withSecurityHeaders } from "../cli/serve-utils.ts";
 import type { buildPluginClientBundles } from "../cli/client-bundles.ts";
 import { serveClientBundle } from "../cli/client-bundles.ts";
-import {
-  denialForIndexEntry,
-  findPagesForContentMediaPath,
-  mediaDenialResponse,
-  siteDefaultGate,
-} from "../auth/gating.ts";
+import { mediaDenialResponse } from "../auth/gating.ts";
+import { checkMediaAccess } from "../auth/media-access.ts";
+import type { EditorResolver } from "../auth/editor.ts";
+import { privateResponse } from "../routing/media-response.ts";
 
 type ClientBundles = Awaited<ReturnType<typeof buildPluginClientBundles>>;
 
@@ -24,6 +22,8 @@ export interface StaticRouteOptions {
   dev: boolean;
   clientBundles: ClientBundles;
   routes: DuneRoutes;
+  /** Who is editing a request; editors may fetch media of unpublished pages. */
+  resolveEditor: EditorResolver;
 }
 
 function makeRenderJsx(render: (vnode: unknown) => Response | Promise<Response>): RenderJsx {
@@ -44,7 +44,7 @@ export function registerStaticRoutes(
   ctx: BootstrapResult,
   opts: StaticRouteOptions,
 ): void {
-  const { root, dev, clientBundles, routes } = opts;
+  const { root, dev, clientBundles, routes, resolveEditor } = opts;
   const { imageHandler, pluginAssetDirs, sharedThemesDir } = ctx;
 
   app.get("/favicon.ico", async () => {
@@ -94,32 +94,25 @@ export function registerStaticRoutes(
     return withSecurityHeaders(await routes.contentHandler(fc.req, renderJsx));
   });
 
-  // Legacy co-located content media path.
-  // A file inherits the access rule of the page folder it lives in, exactly as
-  // on the route-based media path (register-middleware.ts): a visitor who may
-  // not see the page may not fetch its audio, images or downloads either.
+  // Legacy co-located content media path. Same file rules and access check as
+  // the route-based media path (register-middleware.ts).
   app.get("/content-media/*", async (fc) => {
-    const found = findPagesForContentMediaPath(
-      ctx.engine.pages,
+    const notFound = () => new Response("Not found", { status: 404 });
+    const file = await ctx.engine.resolveMedia(
       fc.url.pathname.replace(/^\/content-media\//, ""),
     );
-    // A file no page owns falls under the site default gate, if there is one.
-    const fallback = found.length === 0
-      ? siteDefaultGate(ctx.engine.site.auth?.default_roles)
-      : null;
-    const owners = fallback ? [fallback] : found;
-    const gated = owners.some((o) => o.gated === true);
-    if (gated) {
-      for (const owner of owners) {
-        const denial = await denialForIndexEntry(fc.req, owner);
-        if (denial) return mediaDenialResponse(fc.req, denial);
-      }
-    }
+    if (!file) return notFound();
+    const access = await checkMediaAccess(fc.req, file, {
+      pages: ctx.engine.pages,
+      defaultRoles: ctx.engine.site.auth?.default_roles,
+      resolveEditor,
+      loadFrontmatter: async (sourcePath) =>
+        (await ctx.engine.loadPage(sourcePath)).frontmatter as Record<string, unknown>,
+    });
+    if (access.kind === "hidden") return notFound();
+    if (access.kind === "denied") return mediaDenialResponse(fc.req, access.response);
     const res = (await imageHandler(fc.req)) ??
       await routes.mediaHandler(fc.req);
-    if (!gated) return res;
-    const headers = new Headers(res.headers);
-    headers.set("Cache-Control", "private, no-store");
-    return new Response(res.body, { status: res.status, headers });
+    return access.restricted ? privateResponse(res) : res;
   });
 }

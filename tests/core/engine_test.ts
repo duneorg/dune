@@ -103,10 +103,11 @@ function withBinaryFile(
   data: Uint8Array,
   size: number,
 ): StorageAdapter {
-  // Derive the parent directory path so resolveMediaPath's directory
-  // existence checks succeed (the base mock only tracks file paths).
-  const parentDir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-  const fileName = path.includes("/") ? path.slice(path.lastIndexOf("/") + 1) : path;
+  // Directory listings drive media resolution, so list the file and its
+  // ancestors (the base mock only tracks file paths).
+  const parts = path.split("/");
+  const parentDir = parts.slice(0, -1).join("/");
+  const fileName = parts[parts.length - 1];
 
   return {
     ...base,
@@ -130,6 +131,11 @@ function withBinaryFile(
     list: async (dir: string) => {
       if (parentDir && dir === parentDir) {
         return [{ name: fileName, path, isFile: true, isDirectory: false }];
+      }
+      const depth = dir.split("/").length;
+      if (depth < parts.length - 1 && path.startsWith(`${dir}/`)) {
+        const name = parts[depth];
+        return [{ name, path: `${dir}/${name}`, isFile: false, isDirectory: true }];
       }
       return base.list(dir);
     },
