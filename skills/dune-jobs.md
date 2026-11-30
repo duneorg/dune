@@ -129,7 +129,7 @@ dune jobs:list              # list all registered jobs with status
 dune jobs:run weekly-digest # trigger a job immediately (dev/ops use only)
 ```
 
-Both read the same `jobs:` list. `dune jobs:run` is for development and operational use — do not call it from application code or other job handlers. **It prints "Done" even when the handler threw:** look for the `jobs.handler_failed` line, or run `dune jobs:list` for the status and error.
+Both read the same `jobs:` list. `dune jobs:run` is for development and operational use — do not call it from application code or other job handlers. It exits non-zero if the handler threw or timed out, or if it was not run because the job is already running.
 
 ---
 
@@ -140,7 +140,7 @@ When a handler throws, Dune (`src/jobs/scheduler.ts`):
 2. Records `status: "errored"` and `lastError` in the persisted state file
 3. Continues scheduling future runs — **no retry**
 
-A job whose previous run is still `running` is skipped (`jobs.already_running`). If the process dies in the middle of a run, the state file keeps `"status": "running"` and every later run is skipped: delete `{runtime_dir}/jobs/{name}.json` (default `.dune/admin/jobs/`) to unblock it.
+A job whose state is `running` is skipped (`jobs.already_running`), also across processes sharing the state. If the process dies in the middle of a run, the state expires once that run's timeout plus one minute has passed since `lastRun`: the next trigger after that logs `jobs.stale_run_recovered` and runs the job. Occurrences skipped before then are not made up.
 
 The next scheduled run is the natural retry for transient failures. For jobs that must not miss an execution or must retry on failure, use the escape hatch.
 

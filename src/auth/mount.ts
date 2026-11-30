@@ -22,7 +22,7 @@ import { createSiteAuthMiddleware } from "./middleware.ts";
 import { createSessionManager, createSessionStore } from "../session/mod.ts";
 import { createAuthRoutes, type RenderJsx } from "./routes.ts";
 import { createProviders } from "./providers/mod.ts";
-import { type User, USER_HEADER } from "./types.ts";
+import { isWebSocketUpgrade, setUpgradeUser, type User, USER_HEADER } from "./types.ts";
 import { copySocketAddr } from "../security/rate-limit.ts";
 import { LocalRateLimitStore } from "../security/rate-limit-store.ts";
 import { renderLoginPage } from "../routing/login-page.ts";
@@ -421,6 +421,17 @@ export async function mountDuneAuth(
   };
 
   app.use(async (fc) => {
+    // A WebSocket upgrade must keep its original Request: Deno.upgradeWebSocket()
+    // on a rebuilt one answers 101 but never takes over the connection. With no
+    // way to strip a header from it, one that brings its own is refused.
+    if (isWebSocketUpgrade(fc.req)) {
+      if (fc.req.headers.has(USER_HEADER)) return new Response("Bad Request", { status: 400 });
+      const user = await resolveSiteUser(fc.req);
+      setUpgradeUser(fc.req, user);
+      setSiteUser(fc, user);
+      return fc.next();
+    }
+
     // Build a clean header set with any externally-supplied header removed.
     const cleanHeaders = new Headers(fc.req.headers);
     cleanHeaders.delete(USER_HEADER);

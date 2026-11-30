@@ -19,7 +19,7 @@ import { createEditorResolver, createPluginEditorResolver, mayEditPage } from ".
 import { checkEditingOrigin } from "../security/csrf.ts";
 import { mountPlugins } from "../plugins/loader.ts";
 import { mountDuneAuth } from "../auth/mount.ts";
-import { USER_HEADER } from "../auth/types.ts";
+import { isWebSocketUpgrade, USER_HEADER } from "../auth/types.ts";
 import { isAdminPath, withSecurityHeaders } from "../cli/serve-utils.ts";
 import { adminPrefixOf } from "../plugin-api/capabilities.ts";
 import { trackRequest } from "./watchdog.ts";
@@ -114,6 +114,9 @@ function sanitizeRequestForHook(req: Request): Request {
  * unchanged when the header isn't present (avoids an unnecessary Request
  * reconstruction on the common case). Exported so this is directly
  * unit-testable without a full app.
+ *
+ * A rebuilt Request can no longer be upgraded to a WebSocket, so
+ * `createDuneApp()` refuses an upgrade carrying the header instead.
  */
 export function stripUserHeader(req: Request): Request {
   if (!req.headers.has(USER_HEADER)) return req;
@@ -296,6 +299,9 @@ export async function createDuneApp(
   // strip-then-re-inject step) is configured, so the header is never
   // trusted from an incoming request under any configuration.
   app.use(async (fc) => {
+    if (isWebSocketUpgrade(fc.req) && fc.req.headers.has(USER_HEADER)) {
+      return withSecurityHeaders(new Response("Bad Request", { status: 400 }));
+    }
     // deno-lint-ignore no-explicit-any
     (fc as any).req = stripUserHeader(fc.req);
     return fc.next();

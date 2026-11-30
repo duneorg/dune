@@ -10,6 +10,8 @@ export type {
   /** A validated, registered job definition loaded from jobs/*.ts. */
   JobDefinition,
   JobLogger,
+  /** How a manually triggered run ended. */
+  JobRunResult,
   /** Persisted per-job execution state. Stored in {runtimeDir}/jobs/{name}.json. */
   JobState,
 } from "./types.ts";

@@ -160,11 +160,19 @@ export async function jobsRunCommand(
 
   console.log(`  ▶ Running ${name}...`);
   const start = Date.now();
-  try {
-    await scheduler.run(name);
-    console.log(`  ✅ Done in ${Date.now() - start}ms`);
-  } catch (err) {
+  const result = await scheduler.runWithResult(name).catch((err) => {
     console.error(`  ✗ Failed:`, err);
     Deno.exit(1);
+  });
+  if (result.status === "failed") {
+    console.error(`  ✗ Failed after ${Date.now() - start}ms: ${result.error}`);
+    Deno.exit(1);
   }
+  if (result.status === "skipped") {
+    const at = (ms: number) => new Date(ms).toLocaleString();
+    console.error(`  ✗ Not run: "${name}" is already running (started ${at(result.startedAt)}).`);
+    console.error(`    If that run was interrupted, try again after ${at(result.staleAt)}.`);
+    Deno.exit(1);
+  }
+  console.log(`  ✅ Done in ${Date.now() - start}ms`);
 }

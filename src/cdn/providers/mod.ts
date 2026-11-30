@@ -4,6 +4,9 @@
  * Reads the `cdn` block from site config and returns an appropriate CdnProvider
  * instance, or null when no provider is configured.
  *
+ * Credentials and IDs may be `"$VAR"` references; an unset variable counts as a
+ * missing value.
+ *
  * Usage:
  *   const provider = createCdnProvider(config.site.cdn);
  *   if (provider) { ... }
@@ -15,6 +18,7 @@ import { createFastlyProvider } from "./fastly.ts";
 import { createBunnyProvider } from "./bunny.ts";
 import { createCustomProvider } from "./custom.ts";
 import { logger } from "../../core/logger.ts";
+import { expandEnvRef } from "../../config/env-ref.ts";
 
 /**
  * CDN configuration block from site.yaml.
@@ -31,6 +35,11 @@ export interface CdnConfig {
   custom?: { purge_url: string; api_token?: string };
 }
 
+/** Expand a `$VAR` reference; an absent, empty or unset value is undefined. */
+function resolve(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : expandEnvRef(value) || undefined;
+}
+
 /**
  * Create a CdnProvider from the given config block.
  * Returns null when no provider is configured or the required provider-specific
@@ -41,36 +50,41 @@ export function createCdnProvider(config: CdnConfig | undefined): CdnProvider | 
 
   switch (config.provider) {
     case "cloudflare": {
-      if (!config.cloudflare?.zoneId || !config.cloudflare?.apiToken) {
+      const zoneId = resolve(config.cloudflare?.zoneId);
+      const apiToken = resolve(config.cloudflare?.apiToken);
+      if (!zoneId || !apiToken) {
         logger.warn("cdn.provider.misconfigured", {
           provider: "cloudflare",
           reason: "requires cloudflare.zoneId and cloudflare.apiToken",
         });
         return null;
       }
-      return createCloudflareProvider(config.cloudflare);
+      return createCloudflareProvider({ zoneId, apiToken });
     }
 
     case "fastly": {
-      if (!config.fastly?.serviceId || !config.fastly?.apiKey) {
+      const serviceId = resolve(config.fastly?.serviceId);
+      const apiKey = resolve(config.fastly?.apiKey);
+      if (!serviceId || !apiKey) {
         logger.warn("cdn.provider.misconfigured", {
           provider: "fastly",
           reason: "requires fastly.serviceId and fastly.apiKey",
         });
         return null;
       }
-      return createFastlyProvider(config.fastly);
+      return createFastlyProvider({ serviceId, apiKey });
     }
 
     case "bunny": {
-      if (!config.bunny?.apiKey) {
+      const apiKey = resolve(config.bunny?.apiKey);
+      if (!apiKey) {
         logger.warn("cdn.provider.misconfigured", {
           provider: "bunny",
           reason: "requires bunny.apiKey",
         });
         return null;
       }
-      return createBunnyProvider(config.bunny);
+      return createBunnyProvider({ apiKey, pullZoneId: resolve(config.bunny?.pullZoneId) });
     }
 
     case "custom": {
@@ -81,7 +95,10 @@ export function createCdnProvider(config: CdnConfig | undefined): CdnProvider | 
         });
         return null;
       }
-      return createCustomProvider(config.custom);
+      return createCustomProvider({
+        purge_url: config.custom.purge_url,
+        api_token: resolve(config.custom.api_token),
+      });
     }
 
     default:

@@ -13,6 +13,7 @@ import { ResendEmailProvider } from "./resend.ts";
 import { PostmarkEmailProvider } from "./postmark.ts";
 import { SendGridEmailProvider } from "./sendgrid.ts";
 import { DevDomainFilterEmailProvider } from "./dev-domain-filter.ts";
+import { expandEnvRef } from "../../config/env-ref.ts";
 
 export type { SmtpProviderConfig } from "./smtp.ts";
 export type { ResendProviderConfig } from "./resend.ts";
@@ -146,39 +147,39 @@ function createRawProvider(config: EmailConfig, from: string): EmailProvider {
     }
 
     case "resend": {
-      if (!config.resend?.apiKey) {
+      const apiKey = expandEnvRef(config.resend?.apiKey ?? "");
+      if (!apiKey) {
         console.warn(
-          "[Dune Email] resend provider selected but no apiKey found — falling back to console",
+          "[Dune Email] resend provider selected but no apiKey found " +
+            "(missing, or an unset $ENV_VAR) — falling back to console",
         );
         return new ConsoleEmailProvider();
       }
-      return new ResendEmailProvider({ apiKey: config.resend.apiKey, from });
+      return new ResendEmailProvider({ apiKey, from });
     }
 
     case "postmark": {
-      if (!config.postmark?.apiKey) {
+      const apiKey = expandEnvRef(config.postmark?.apiKey ?? "");
+      if (!apiKey) {
         console.warn(
-          "[Dune Email] postmark provider selected but no apiKey found — falling back to console",
+          "[Dune Email] postmark provider selected but no apiKey found " +
+            "(missing, or an unset $ENV_VAR) — falling back to console",
         );
         return new ConsoleEmailProvider();
       }
-      return new PostmarkEmailProvider({
-        apiKey: config.postmark.apiKey,
-        from,
-      });
+      return new PostmarkEmailProvider({ apiKey, from });
     }
 
     case "sendgrid": {
-      if (!config.sendgrid?.apiKey) {
+      const apiKey = expandEnvRef(config.sendgrid?.apiKey ?? "");
+      if (!apiKey) {
         console.warn(
-          "[Dune Email] sendgrid provider selected but no apiKey found — falling back to console",
+          "[Dune Email] sendgrid provider selected but no apiKey found " +
+            "(missing, or an unset $ENV_VAR) — falling back to console",
         );
         return new ConsoleEmailProvider();
       }
-      return new SendGridEmailProvider({
-        apiKey: config.sendgrid.apiKey,
-        from,
-      });
+      return new SendGridEmailProvider({ apiKey, from });
     }
 
     case "console":

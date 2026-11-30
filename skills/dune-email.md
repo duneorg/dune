@@ -47,7 +47,7 @@ email:
   from: "My Site <hello@example.com>"
   provider: resend               # console (default) | smtp | resend | postmark | sendgrid
   resend:
-    apiKey: "${RESEND_API_KEY}"
+    apiKey: "$RESEND_API_KEY"
 ```
 
 ```yaml
@@ -59,9 +59,11 @@ email:
     host: smtp.example.com
     port: 587
     secure: false                # true = implicit TLS on 465, false = STARTTLS on 587
-    user: "${SMTP_USER}"
-    pass: "${SMTP_PASS}"         # field is `pass`, not `password`
+    user: "$SMTP_USER"
+    pass: "$SMTP_PASS"         # field is `pass`, not `password`
 ```
+
+`apiKey` (resend, postmark, sendgrid) and SMTP `user`/`pass` take `"$VAR"` (no braces: `${VAR}` is not recognised). An unset API key variable counts as missing.
 
 When `email:` is omitted, or the selected provider's required credentials are missing, `createEmailProvider()` (`src/email/providers/mod.ts`) silently falls back to `ConsoleEmailProvider` — it logs the message to stdout and does not send. This fallback is config-driven, not environment-driven — see the dev-mode section below for why that distinction matters.
 
