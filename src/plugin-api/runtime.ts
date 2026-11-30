@@ -65,6 +65,10 @@ export interface PluginRuntime {
    * mutating request that is not same-origin). Check anything beyond
    * `pages.update` with the result's `can()`. Only available while the site is
    * served by `createDuneApp()`; otherwise, and during `mount()`, it answers 401.
+   *
+   * GET, HEAD and OPTIONS requests are not origin-checked. A WebSocket upgrade
+   * is a GET, so a route that authenticates one with this must compare the
+   * `Origin` header with its own host itself.
    */
   resolveEditor(req: Request): Promise<PluginEditorResolution>;
   /**
