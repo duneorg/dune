@@ -14,6 +14,10 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 ### Fixed
 
 - **CDN credentials expand `$VAR` (#206).** `cdn.cloudflare.zoneId` / `apiToken`, `cdn.fastly.serviceId` / `apiKey`, `cdn.bunny.apiKey` / `pullZoneId` and `cdn.custom.api_token` were documented as environment references but sent literally. An unset or empty variable counts as missing: a required value logs `cdn.provider.misconfigured` and no purges are sent; a custom provider's optional `api_token` is left off the request.
+- **WebSockets open on multisite sites routed by `pathPrefix` (#207).** Stripping the prefix rebuilt the request, so `Deno.upgradeWebSocket()` answered 101 and never took over the connection. An upgrade now reaches the site as the original request, with the prefix removed from its `url`. A site with `auth:` also needs #200 fixed.
+- **WebSockets work on sites with a login (#200).** With `auth:` configured, the site-user middleware replaced every request, so `Deno.upgradeWebSocket()` answered 101 but never took over the connection ("Invalid frame header" in browsers). The inline editor's live collaboration was lost, as was any socket opened by a TSX page handler. An upgrade request is now passed on as received. It therefore does not carry the internal `x-dune-user` header: read the user with `requireAuth()` (`@dune/core/auth/api-guard`) from the same core version. An upgrade that sends its own `x-dune-user` header is answered 400.
+
+---
 
 ## [0.37.2] — 2026-11-30
 
