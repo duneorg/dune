@@ -23,6 +23,13 @@ export interface SystemConfig {
      * Set to `[]` to disable TSX content entirely.
      */
     allow_tsx_format?: string[];
+    /**
+     * Extensions to serve next to content besides the built-in media types, as
+     * downloads. Every such file under the content folder becomes public. Page
+     * sources, YAML, code, configuration and key files cannot be added.
+     * @example ["dwg", "gpx"]
+     */
+    extra_media_types?: string[];
   };
   images: {
     default_quality: number;

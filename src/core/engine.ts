@@ -24,6 +24,7 @@ import type { IndexError } from "../content/index-builder.ts";
 import { createContentStorage, resolveContentDirPath } from "../content/content-root.ts";
 import { parseFolderName } from "../content/path-utils.ts";
 import { getMimeType, loadPage as loadPageFromIndex } from "../content/page-loader.ts";
+import { resolveMediaTypes } from "../content/media-types.ts";
 import { IFRAME_SENDER_SCRIPT } from "../content/formats/media-resolve.ts";
 import { loadBlueprints } from "../blueprints/loader.ts";
 import type { BlueprintMap } from "../blueprints/types.ts";
@@ -215,6 +216,10 @@ export async function createDuneEngine(
     ? resolveContentDirPath(config.system.content, storageRoot ?? Deno.cwd())
     : storageRoot;
   const sharedThemesDir = options.sharedThemesDir;
+  const { types: mediaTypes, rejected } = resolveMediaTypes(
+    config.system.content.extra_media_types,
+  );
+  for (const entry of rejected) logger.warn("config.media_type_rejected", entry);
   const blueprintsDir = options.blueprintsDir === null
     ? null
     : (options.blueprintsDir ?? "blueprints");
@@ -426,6 +431,7 @@ export async function createDuneEngine(
         orphanProtection: config.system.typography?.orphan_protection !== false,
         site: config.site,
         hooks,
+        mediaTypes,
       },
     );
 
@@ -548,7 +554,7 @@ export async function createDuneEngine(
 
     try {
       let data = await contentStorage.read(resolved);
-      const contentType = getMimeType(resolved);
+      const contentType = getMimeType(resolved, mediaTypes);
 
       // Inject the iframe height-sender script into co-located HTML files.
       // This pairs with the listener emitted by resolveMediaRefs() Pass 5 so

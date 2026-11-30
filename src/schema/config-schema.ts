@@ -236,6 +236,12 @@ export const CONFIG_SCHEMA = {
               default: "content",
               description: "Content directory path",
             },
+            extra_media_types: {
+              type: "array",
+              items: { type: "string" },
+              description: "File extensions to serve next to content, as downloads, " +
+                "besides the built-in media types",
+            },
           },
         },
         page_cache: {
