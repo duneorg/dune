@@ -18,6 +18,8 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Fixed
 
+- **Multisite `dune serve` now runs each site's schedulers (#121).** Jobs in `site.jobs` and scheduled publish / unpublish / archive actions never ran on a multisite install. Before upgrading one, check what is pending: overdue scheduled actions run within a minute or so of the first start, and declared jobs begin running on their schedule.
+
 - **`LoginForm`'s magic-link form works (#179).** It posted to `/auth/magic`, which has no POST route, and the send route read only JSON. The form now posts to `/auth/magic/send`, which also accepts a same-origin form post and answers it with a page. `next` (the component's `redirectTo`) is carried into the emailed link. JSON requests are answered as before.
 - **`dune ps` / `dune stop` find instances under a non-English locale (#174).** `ps` localises its start time (`Fr. 20 Nov. 00:05:31 2026` under `de_CH`), which the process-table parser rejected, so every server was invisible. The three `ps` calls that read start times now run with `LC_ALL=C`.
 - **`dune ps` no longer reports every healthy server as NOT RESPONDING (#172).** The health probe was handed the array index as its timeout, so the first port was probed with 0 ms and always "failed". `dune stop --idle` trusted that verdict, so it would have stopped healthy servers too.
