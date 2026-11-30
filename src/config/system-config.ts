@@ -24,6 +24,18 @@ export interface SystemConfig {
      */
     allow_tsx_format?: string[];
     /**
+     * Roles permitted to create or edit `.mdx` pages. MDX expressions and
+     * imports run on the server, so treat this like `allow_tsx_format`.
+     * Default: `["admin"]`. Set to `[]` to disable MDX editing.
+     */
+    allow_mdx_format?: string[];
+    /**
+     * Roles permitted to create or edit pages whose frontmatter sets
+     * `trusted_html: true`, which serves their HTML unsanitized.
+     * Default: `["admin"]`.
+     */
+    allow_trusted_html?: string[];
+    /**
      * Extensions to serve next to content besides the built-in media types, as
      * downloads. Every such file under the content folder becomes public. Page
      * sources, YAML, code, configuration and key files cannot be added.

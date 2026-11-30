@@ -22,6 +22,8 @@ export const DEFAULT_CONFIG: DuneConfig = {
     content: {
       dir: "content",
       allow_tsx_format: ["admin"],
+      allow_mdx_format: ["admin"],
+      allow_trusted_html: ["admin"],
     },
     images: {
       default_quality: 80,

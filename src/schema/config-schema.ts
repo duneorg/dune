@@ -236,6 +236,18 @@ export const CONFIG_SCHEMA = {
               default: "content",
               description: "Content directory path",
             },
+            allow_mdx_format: {
+              type: "array",
+              items: { type: "string" },
+              default: ["admin"],
+              description: "Roles that may create or edit .mdx pages",
+            },
+            allow_trusted_html: {
+              type: "array",
+              items: { type: "string" },
+              default: ["admin"],
+              description: "Roles that may create or edit pages with trusted_html frontmatter",
+            },
             extra_media_types: {
               type: "array",
               items: { type: "string" },

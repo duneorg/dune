@@ -14,6 +14,10 @@ import type { Page } from "../content/types.ts";
 import { resolveTemplateVNode } from "../themes/resolve-template.ts";
 import { createTranslator } from "../i18n/translate.ts";
 
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 /**
  * Serve a staged draft preview.
  *
@@ -63,7 +67,9 @@ export async function serveStagedPreview(
         `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Draft Preview</title>
         <style>body{font-family:system-ui;padding:2rem;max-width:800px;margin:0 auto;line-height:1.6}
         img{max-width:100%}pre{background:#f5f5f5;padding:1rem;border-radius:4px;overflow-x:auto}</style>
-        </head><body>${bannerHtml}<pre style="white-space:pre-wrap">${draft.content}</pre></div></body></html>`,
+        </head><body>${bannerHtml}<pre style="white-space:pre-wrap">${
+          escapeHtml(draft.content)
+        }</pre></div></body></html>`,
         { headers: { "Content-Type": "text/html; charset=utf-8" } },
       );
     }

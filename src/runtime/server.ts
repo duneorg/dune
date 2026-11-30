@@ -19,6 +19,7 @@ import { createEditorResolver, createPluginEditorResolver, mayEditPage } from ".
 import { checkEditingOrigin } from "../security/csrf.ts";
 import { mountPlugins } from "../plugins/loader.ts";
 import { mountDuneAuth } from "../auth/mount.ts";
+import { maySourceBeEditedBy } from "../auth/content-trust.ts";
 import { isWebSocketUpgrade, USER_HEADER } from "../auth/types.ts";
 import { isAdminPath, withSecurityHeaders } from "../cli/serve-utils.ts";
 import { adminPrefixOf } from "../plugin-api/capabilities.ts";
@@ -470,7 +471,11 @@ export async function createDuneApp(
     }
     const { editor } = resolved;
     // An author edits only the pages they created, as at commit.
-    if (!mayEditPage(editor, await pageFrontmatter(sourcePath))) {
+    const frontmatter = await pageFrontmatter(sourcePath);
+    if (
+      !mayEditPage(editor, frontmatter) ||
+      !maySourceBeEditedBy(editor.roles, sourcePath, frontmatter, config.system.content)
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     return inlineEdit.handleUpgrade(fc.req, { id: editor.id, name: editor.username });

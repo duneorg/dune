@@ -11,8 +11,8 @@
  * and processed by the image handler at request time (v0.2).
  */
 
-import matter from "gray-matter";
 import { Marked } from "marked";
+import { readFrontmatterBlock } from "../frontmatter-block.ts";
 import type { ContentFormatHandler, Page, PageFrontmatter, RenderContext } from "../types.ts";
 import { resolveMediaRefs } from "./media-resolve.ts";
 import { sanitizeHtml } from "../../security/sanitize-html.ts";
@@ -35,15 +35,7 @@ export class MarkdownHandler implements ContentFormatHandler {
     raw: string,
     _filePath: string,
   ): Promise<PageFrontmatter> {
-    // Passing an options object (even empty) bypasses gray-matter's
-    // content-keyed cache — required, not a style choice. That cache stores
-    // the mutable result object *before* parsing the YAML block, so a parse
-    // that throws (e.g. malformed frontmatter) still leaves a corrupted
-    // half-populated object sitting in the cache; an identical string parsed
-    // again later in the same process (e.g. a dev-mode rebuild) silently
-    // returns that corrupted object instead of throwing again — a broken
-    // file "heals" itself after the first encounter with no fix applied.
-    const { data } = matter(raw, {});
+    const { data } = readFrontmatterBlock(raw);
 
     // Ensure required fields have defaults
     return {
@@ -59,7 +51,7 @@ export class MarkdownHandler implements ContentFormatHandler {
    * Extract the markdown body (everything after the frontmatter block).
    */
   extractBody(raw: string, _filePath: string): string | null {
-    const { content } = matter(raw, {});
+    const { content } = readFrontmatterBlock(raw);
     return content.trim() || null;
   }
 

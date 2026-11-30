@@ -21,10 +21,10 @@
  *     directory and loaded server-side via Deno dynamic import.
  */
 
-import matter from "gray-matter";
 import { dirname, join, SEPARATOR as SEP, toFileUrl } from "@std/path";
 import { h } from "preact";
 import { render } from "preact-render-to-string";
+import { readFrontmatterBlock } from "../frontmatter-block.ts";
 import type { ContentFormatHandler, Page, PageFrontmatter, RenderContext } from "../types.ts";
 import type { MdxComponentRegistry, MdxSanitizeExtension } from "./mdx-components.ts";
 import { resolveMediaRefs } from "./media-resolve.ts";
@@ -72,11 +72,7 @@ export class MdxHandler implements ContentFormatHandler {
     raw: string,
     _filePath: string,
   ): Promise<PageFrontmatter> {
-    // See markdown.ts's extractFrontmatter for why the {} options argument
-    // is required here (bypasses gray-matter's cache, which stores a mutable
-    // result object before parsing and can otherwise leave a broken file
-    // silently "healed" on a later parse of the same content in-process).
-    const { data } = matter(raw, {});
+    const { data } = readFrontmatterBlock(raw);
 
     return {
       title: "",
@@ -91,7 +87,7 @@ export class MdxHandler implements ContentFormatHandler {
    * Extract the MDX body (everything after the frontmatter block).
    */
   extractBody(raw: string, _filePath: string): string | null {
-    const { content } = matter(raw, {});
+    const { content } = readFrontmatterBlock(raw);
     return content.trim() || null;
   }
 
