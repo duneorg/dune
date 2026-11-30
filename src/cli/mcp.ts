@@ -100,8 +100,11 @@ async function lightweightBootstrap(root: string, buildSearch: boolean, debug: b
   return { engine, search, config, storage };
 }
 
-/** Resolve a hook registry with plugins loaded, on first use only. */
-function lazyHooks(
+/**
+ * Resolve a hook registry with plugins loaded, on first use. A load that fails
+ * is not kept: the next call tries again. Exported for tests.
+ */
+export function lazyHooks(
   config: Awaited<ReturnType<typeof lightweightBootstrap>>["config"],
   storage: Awaited<ReturnType<typeof lightweightBootstrap>>["storage"],
   root: string,
@@ -112,7 +115,10 @@ function lazyHooks(
       const hooks = createHookRegistry({ config, storage });
       await loadPlugins({ config, hooks, storage, root });
       return hooks;
-    })();
+    })().catch((error) => {
+      pending = null;
+      throw error;
+    });
 }
 
 export async function mcpServeCommand(

@@ -115,3 +115,7 @@ Deno.test("toDenoCron: returns null for what the tick scheduler never fires", ()
     assertEquals(matchesCron(expr, new Date()), false, expr);
   }
 });
+
+Deno.test("toDenoCron: */n in day-of-month and month matches the tick scheduler", () => {
+  assertEquals(toDenoCron("0 0 */10 */3 *")?.schedule, "0 0 1,11,21,31 1,4,7,10 *");
+});
