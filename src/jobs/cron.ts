@@ -91,6 +91,9 @@ export function matchesCron(expr: string, date: Date): boolean {
   );
 }
 
+/** Longest length of each month, January first. */
+const MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
 /** A Dune cron expression rewritten for `Deno.cron()`. */
 export interface DenoCronSchedule {
   schedule: string;
@@ -127,6 +130,10 @@ export function toDenoCron(expr: string): DenoCronSchedule | null {
       .filter((v) => matchField(parts[i], v, names))
   );
   if (values.some((v) => v.length === 0)) return null;
+  // A date no selected month has, like 30 February. Deno.cron() panics the
+  // whole process on one, past any try/catch, so it must never get there.
+  const [, , days, months] = values;
+  if (!months.some((m) => days[0] <= MONTH_DAYS[m - 1])) return null;
 
   const [minute, hour, dom, month, dow] = values.map((v, i) =>
     v.length === fields[i].max - fields[i].min + 1 ? "*" : v.join(",")

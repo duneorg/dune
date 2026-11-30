@@ -20,7 +20,21 @@ Deno.test("JobScheduler: registers every job with the real Deno.cron()", async (
   const decoder = new TextDecoder();
   assertEquals(code, 0, decoder.decode(stderr));
   const result = JSON.parse(decoder.decode(stdout).trim().split("\n").at(-1)!);
-  assertEquals(result, { hasCron: true, errors: [] });
+  assertEquals(result, {
+    hasCron: true,
+    errors: [],
+    rejected: [
+      "0 0 30 2 *",
+      "0 0 31 2 *",
+      "0 0 31 4 *",
+      "0 0 31 6 *",
+      "0 0 31 9 *",
+      "0 0 31 11 *",
+      "0 0 31 2,4,6 *",
+      "0 0 30,31 2 *",
+      "0 0 30 2 MON",
+    ],
+  });
 });
 
 Deno.test("JobScheduler: Deno.cron() gets options third, handler fourth; stop() aborts", async () => {
@@ -96,7 +110,7 @@ Deno.test("toDenoCron: a weekday next to a day-of-month is left to the caller", 
 });
 
 Deno.test("toDenoCron: returns null for what the tick scheduler never fires", () => {
-  for (const expr of ["@daily", "* * * * * *", "61 * * * *"]) {
+  for (const expr of ["@daily", "* * * * * *", "61 * * * *", "0 0 30 2 *", "0 0 31 4,6 MON"]) {
     assertEquals(toDenoCron(expr), null, expr);
     assertEquals(matchesCron(expr, new Date()), false, expr);
   }
