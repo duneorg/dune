@@ -32,11 +32,13 @@ export interface SiteSchedulers {
 
 /**
  * Load and start a site's declared jobs. Call before `createDuneApp()`, so that
- * hooks fired while mounting can already run a job.
+ * hooks fired while mounting can already run a job. Multisite passes `siteId`
+ * to keep the sites' jobs apart.
  */
 export async function prepareSchedulers(
   ctx: BootstrapResult,
   root: string,
+  siteId?: string,
 ): Promise<SiteSchedulers> {
   const { engine, config, storage } = ctx;
 
@@ -67,6 +69,7 @@ export async function prepareSchedulers(
     },
     stateDir: `${resolveRuntimeDir(config)}/jobs`,
     storage,
+    namespace: siteId,
   });
 
   if (jobDefs.length > 0) {

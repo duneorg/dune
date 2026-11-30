@@ -18,6 +18,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Fixed
 
+- **Jobs run on runtimes with `Deno.cron()` (#189).** On Deno Deploy, or with `--unstable-cron`, starting the job scheduler threw: the call passed its arguments in the wrong order and used names `Deno.cron()` rejects. Schedules now mean the same as under the built-in scheduler (`1` is Monday, `0` is Sunday, day-of-month and weekday must both match), and sites with same-named jobs no longer collide under multisite. `Deno.cron()` evaluates schedules in UTC.
 - **Multisite `dune serve` now runs each site's schedulers (#121).** Jobs in `site.jobs` and scheduled publish / unpublish / archive actions never ran on a multisite install. Before upgrading one, check what is pending: overdue scheduled actions run within a minute or so of the first start, and declared jobs begin running on their schedule.
 - **`dune mcp`: a failed plugin load no longer disables page events for the rest of the session (#120).** The next page write loads the plugins again.
 

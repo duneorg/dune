@@ -131,7 +131,7 @@ export class MultisiteManager {
       // Create a per-site Fresh app (admin + content in one handler).
       // Apply the shared admin island snapshot so /_fresh/js/* island bundles
       // are served correctly without rebuilding islands per site.
-      const schedulers = dev ? null : await prepareSchedulers(ctx, siteRoot);
+      const schedulers = dev ? null : await prepareSchedulers(ctx, siteRoot, entry.id);
       const { app, notifyReload } = await createDuneApp(ctx, {
         root: siteRoot,
         port,
