@@ -2,7 +2,8 @@
  * Minimal cron expression parser.
  *
  * Supports standard 5-field cron: minute hour dom month dow
- * Field syntax: * (any), *\/n (step), n-m (range), n,m (list), named dow (MON-SUN).
+ * Field syntax: * (any), *\/n (step), n-m (range), n-m/s (step within a range),
+ * n,m (list of any of these), named dow (SUN-SAT) and months (JAN-DEC).
  *
  * Does NOT support: @ macros, seconds field, L/W/# extensions.
  * Covers all patterns in the Dune skill docs and common CMS use cases.
@@ -43,21 +44,22 @@ function matchField(
   value: number,
   names: Record<string, number> = {},
 ): boolean {
+  // Comma list. Split first: each item may carry its own range or step.
+  if (field.includes(",")) {
+    return field.split(",").some((f) => matchField(f.trim(), value, names));
+  }
+
   if (field === "*") return true;
 
-  // Step: */n or start/n
+  // Step: */n, n-m/n or start/n
   if (field.includes("/")) {
     const [rangeStr, stepStr] = field.split("/");
     const step = parseInt(stepStr, 10);
     if (rangeStr === "*") return value % step === 0;
-    // n/step means start at n, every step thereafter (unusual but valid)
-    const start = parseValue(rangeStr, names);
-    return value >= start && (value - start) % step === 0;
-  }
-
-  // Comma list
-  if (field.includes(",")) {
-    return field.split(",").some((f) => matchField(f.trim(), value, names));
+    // n-m/step counts from n and stops at m. n/step (unusual but valid) has
+    // no upper bound.
+    const [start, end = Infinity] = rangeStr.split("-").map((f) => parseValue(f, names));
+    return value >= start && value <= end && (value - start) % step === 0;
   }
 
   // Range: n-m
