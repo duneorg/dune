@@ -18,6 +18,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Fixed
 
+- **Multisite `dune serve` now runs each site's schedulers (#121).** Jobs in `site.jobs` and scheduled publish / unpublish / archive actions never ran on a multisite install. Before upgrading one, check what is pending: overdue scheduled actions run within a minute or so of the first start, and declared jobs begin running on their schedule.
 - **`dune mcp`: a failed plugin load no longer disables page events for the rest of the session (#120).** The next page write loads the plugins again.
 
 - **`LoginForm`'s magic-link form works (#179).** It posted to `/auth/magic`, which has no POST route, and the send route read only JSON. The form now posts to `/auth/magic/send`, which also accepts a same-origin form post and answers it with a page. `next` (the component's `redirectTo`) is carried into the emailed link. JSON requests are answered as before.

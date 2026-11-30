@@ -2,6 +2,7 @@ import { isAbsolute, join, resolve } from "@std/path";
 import { Builder } from "jsr:@fresh/core@^2/dev";
 import { bootstrap } from "../runtime/bootstrap.ts";
 import { createDuneApp } from "../runtime/server.ts";
+import { prepareSchedulers, type SiteSchedulers } from "../runtime/schedulers.ts";
 import { materializeRemoteIslands } from "../cli/remote-islands.ts";
 import { isValidPluginIslandSpecifier } from "../plugins/loader.ts";
 import type { SiteEntry } from "../config/types.ts";
@@ -26,10 +27,12 @@ export { loadMultisiteConfig };
 export class MultisiteManager {
   private sites: InitializedSite[] = [];
   private defaultSite: InitializedSite | null = null;
+  private schedulers: SiteSchedulers[] = [];
 
   /**
    * Initialize all sites from `{installRoot}/config/sites.yaml`.
-   * In dev mode, sets up per-site file watchers.
+   * In dev mode, sets up per-site file watchers; otherwise starts each site's
+   * job and scheduled-action schedulers (stop them with {@link stop}).
    */
   async init(
     installRoot: string,
@@ -128,6 +131,7 @@ export class MultisiteManager {
       // Create a per-site Fresh app (admin + content in one handler).
       // Apply the shared admin island snapshot so /_fresh/js/* island bundles
       // are served correctly without rebuilding islands per site.
+      const schedulers = dev ? null : await prepareSchedulers(ctx, siteRoot);
       const { app, notifyReload } = await createDuneApp(ctx, {
         root: siteRoot,
         port,
@@ -135,6 +139,13 @@ export class MultisiteManager {
         dev,
       });
       applyAdminSnapshot(app);
+      if (schedulers) {
+        schedulers.mounted();
+        this.schedulers.push(schedulers);
+        if (schedulers.jobCount > 0) {
+          logger.info("multisite.jobs_scheduled", { site: entry.id, jobs: schedulers.jobCount });
+        }
+      }
 
       const handler = app.handler();
       const notify = notifyReload;
@@ -263,6 +274,12 @@ export class MultisiteManager {
     }
     const adjusted = this.adjustRequest(req, site.entry);
     return site.handler(adjusted);
+  }
+
+  /** Stop every site's schedulers. */
+  stop(): void {
+    for (const schedulers of this.schedulers) schedulers.stop();
+    this.schedulers = [];
   }
 
   siteCount(): number {
