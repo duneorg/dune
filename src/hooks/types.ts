@@ -284,7 +284,7 @@ export interface DunePlugin {
   description?: string;
   /**
    * The oldest `@dune/core` this plugin runs on. Set it to
-   * `REQUIRED_CORE_VERSION` from an exactly pinned `@dune/plugin-api` (1.4.0 or
+   * `MIN_CORE_VERSION` from an exactly pinned `@dune/plugin-api` (2.0.0 or
    * later): the number belongs to that version, not to the plugin. With a
    * version range it would come from whichever version gets installed. On an
    * older core the loader skips the plugin and logs why, instead of letting it

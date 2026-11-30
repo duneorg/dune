@@ -1,6 +1,6 @@
 /**
  * A plugin can say which core it needs (`DunePlugin.requiresCore`, normally
- * the `REQUIRED_CORE_VERSION` constant of the exact `@dune/plugin-api` version
+ * the `MIN_CORE_VERSION` constant of the exact `@dune/plugin-api` version
  * it pins). The loader refuses a plugin on an older core with a clear message
  * instead of letting it fail at runtime on a member core does not provide.
  *
