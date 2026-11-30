@@ -23,11 +23,18 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Fixed
 
+- **Jobs run on runtimes with `Deno.cron()` (#189).** On Deno Deploy, or with `--unstable-cron`, starting the job scheduler threw: the call passed its arguments in the wrong order and used names `Deno.cron()` rejects. Schedules now mean the same as under the built-in scheduler (`1` is Monday, `0` is Sunday, day-of-month and weekday must both match), and sites with same-named jobs no longer collide under multisite. `Deno.cron()` evaluates schedules in UTC.
+- **Multisite `dune serve` now runs each site's schedulers (#121).** Jobs in `site.jobs` and scheduled publish / unpublish / archive actions never ran on a multisite install. Before upgrading one, check what is pending: overdue scheduled actions run within a minute or so of the first start, and declared jobs begin running on their schedule.
+- **`dune mcp`: a failed plugin load no longer disables page events for the rest of the session (#120).** The next page write loads the plugins again.
+
 - **`LoginForm`'s magic-link form works (#179).** It posted to `/auth/magic`, which has no POST route, and the send route read only JSON. The form now posts to `/auth/magic/send`, which also accepts a same-origin form post and answers it with a page. `next` (the component's `redirectTo`) is carried into the emailed link. JSON requests are answered as before.
 - **`dune ps` / `dune stop` find instances under a non-English locale (#174).** `ps` localises its start time (`Fr. 20 Nov. 00:05:31 2026` under `de_CH`), which the process-table parser rejected, so every server was invisible. The three `ps` calls that read start times now run with `LC_ALL=C`.
 - **`dune ps` no longer reports every healthy server as NOT RESPONDING (#172).** The health probe was handed the array index as its timeout, so the first port was probed with 0 ms and always "failed". `dune stop --idle` trusted that verdict, so it would have stopped healthy servers too.
 - **Links to a site's own `/auth/<page>` content are language-prefixed again (#170).** The #168 fix skipped every `/auth/` link in the rewriter, so on a translated page a link to your own `content/auth/handbook` stayed `/auth/handbook` and landed on the default language. The rewriter now skips only the routes core registers (login, logout, me, magic, webhook and the github/google/discord OAuth paths).
 - **`/<lang>/auth/login` no longer 404s on a multilingual site (#168).** The auth routes exist only unprefixed, but a link to `/auth/login` on a translated page was rewritten to `/de/auth/login`. The link rewriter now leaves links to those routes alone, and a GET/HEAD to `/<supported-lang>/auth/login`, `/logout`, `/me` or `/magic` redirects (302, query kept) to the real route, for links already emitted and typed URLs. A site's own content under `/auth/...` still routes in every language.
+- **Cron steps respect ranges and lists (#191).** `1-5/2` ignored its upper bound and ran on every odd value from 1, a list containing a step (`0,30/5`, `1-5/2,10`) was read as a single step, and a named range with a step (`MON-FRI/2`) never matched. Jobs using such schedules now run only at the times written.
+- **Cron weekday ranges can end on Sunday (#193).** `5-7` skipped Sunday, and `MON-SUN` never matched at all. Such jobs now run on Sunday too.
+- **`*/n` in day-of-month and month counts from 1, as in standard cron (#193). Check your job schedules.** `*/2` in day-of-month now runs on the 1st, 3rd, 5th instead of the 2nd, 4th, 6th, and `*/3` in month on Jan/Apr/Jul/Oct instead of Mar/Jun/Sep/Dec. To keep the old dates, write `2-31/2` or `3-12/3`.
 
 ## [0.37.1] — 2026-11-14
 

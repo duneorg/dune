@@ -28,10 +28,8 @@ import { collectContentIslands, collectThemeIslands } from "../themes/loader.ts"
 import { isValidPluginIslandSpecifier } from "../plugins/loader.ts";
 import { adminPrefixOf } from "../plugin-api/capabilities.ts";
 import { materializeRemoteIslands } from "./remote-islands.ts";
-import { startScheduledActions } from "./serve-utils.ts";
-import { JobScheduler, scanJobs, warnIfMultiprocess } from "../jobs/mod.ts";
+import { prepareSchedulers } from "../runtime/schedulers.ts";
 import { resolveContentDirPath } from "../content/content-root.ts";
-import { createEmailClient, createEmailProvider } from "../email/mod.ts";
 import { checkLockfileStaleness } from "./lockfile.ts";
 import { startWatchdog } from "../runtime/watchdog.ts";
 import { type InstanceHandle, registerInstance } from "../runtime/instance-registry.ts";
@@ -189,6 +187,7 @@ export async function serveCommand(root: string, options: ServeOptions = {}) {
     const shutdown = (signal: string) => {
       if (shuttingDown) return;
       shuttingDown = true;
+      manager.stop();
       console.log(`\n[dune] received ${signal}, draining connections...`);
       ac.abort();
     };
@@ -227,7 +226,7 @@ export async function serveCommand(root: string, options: ServeOptions = {}) {
   console.log("🏜️  Dune — starting production server...\n");
 
   const ctx = await bootstrap(root, { debug, buildSearch: true });
-  const { engine, config, pluginPublicRoutes, storage, hooks } = ctx;
+  const { engine, config, pluginPublicRoutes, hooks } = ctx;
   instance = await registerInstance({
     mode: "serve",
     root,
@@ -244,47 +243,8 @@ export async function serveCommand(root: string, options: ServeOptions = {}) {
   }
 
   // ── Background jobs ─────────────────────────────────────────────────────────
-  // Pass config.site.jobs so only explicitly declared files are loaded.
-  // When the key is absent no job runs (and scanJobs warns if jobs/ has files).
-  const declaredJobs = (config.site as { jobs?: string[] }).jobs;
-  const jobDefs = await scanJobs(root, declaredJobs);
-  const workers = Number(Deno.env.get("DUNE_WORKERS") ?? "1");
-  warnIfMultiprocess(jobDefs.length, workers);
-
-  const runtimeDir = resolveRuntimeDir(config);
-  const jobStateDir = `${runtimeDir}/jobs`;
-  const jobLogger = {
-    info: (event: string, data?: Record<string, unknown>) => logger.info(event, data),
-    warn: (event: string, data?: Record<string, unknown>) => logger.warn(event, data),
-    error: (event: string, data?: Record<string, unknown>) => logger.error(event, data),
-  };
-  const emailCfg = (config as { site?: { email?: Record<string, unknown> } }).site?.email ?? {};
-  const emailProvider = createEmailProvider(emailCfg as Parameters<typeof createEmailProvider>[0]);
-  const emailFrom = (emailCfg as { from?: string }).from ??
-    `noreply@${new URL(config.site.url).hostname}`;
-  const emailClient = createEmailClient({ provider: emailProvider, from: emailFrom, storage });
-
-  const jobContext = {
-    content: engine,
-    contentApi: ctx.contentApi,
-    config,
-    storage,
-    logger: jobLogger,
-    email: emailClient,
-  };
-  const jobScheduler = new JobScheduler({
-    definitions: jobDefs,
-    context: jobContext,
-    stateDir: jobStateDir,
-    storage,
-  });
-
-  if (jobDefs.length > 0) {
-    jobScheduler.start();
-    console.log(`  ⏰ ${jobDefs.length} job(s) scheduled`);
-    // Wire ctx.jobs into hook context so plugins can trigger jobs from hooks
-    ctx.hooks.setJobContext({ run: (name) => jobScheduler.run(name) });
-  }
+  const schedulers = await prepareSchedulers(ctx, root);
+  if (schedulers.jobCount > 0) console.log(`  ⏰ ${schedulers.jobCount} job(s) scheduled`);
   const feedEnabled = config.site.feed?.enabled !== false;
 
   // Collect island paths from plugin public routes so they're included in the bundle.
@@ -365,17 +325,7 @@ export async function serveCommand(root: string, options: ServeOptions = {}) {
   // capabilities are resolved inside createDuneApp (mountPlugins).
   const { app, setShuttingDown } = await createDuneApp(ctx, { root, port, debug, dev: false });
 
-  // Hand the job scheduler to plugins that show job status. They read it
-  // lazily from the bootstrap result.
-  if (jobDefs.length > 0) ctx.jobScheduler = jobScheduler;
-
-  // Start the workflow scheduler's polling loop (scheduled publish/unpublish/
-  // archive). Core owns the Scheduler (CRUD: schedule/cancel/list); the plugin
-  // that provides the `scheduler.executor` capability supplies the code that
-  // runs a due action. mount() also runs during one-shot commands (dune build,
-  // SSG) where a live polling interval would be wrong, so only `dune serve`,
-  // the one long-running process, starts it.
-  startScheduledActions(ctx);
+  schedulers.mounted();
 
   // Attach the island build cache so staticFiles() can serve /_fresh/js/* chunks.
   applySnapshot(app);
@@ -401,8 +351,7 @@ export async function serveCommand(root: string, options: ServeOptions = {}) {
     // Signal the readiness probe immediately so load balancers drain traffic
     // before the process exits.
     setShuttingDown(true);
-    jobScheduler.stop();
-    ctx.pluginServices.engines.scheduler.stop();
+    schedulers.stop();
     console.log(`\n[dune] received ${signal}, draining connections...`);
     ac.abort();
   };
