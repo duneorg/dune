@@ -11,6 +11,7 @@
  */
 
 import { join, resolve } from "@std/path";
+import { PLUGIN_API_SPECIFIER } from "./plugin-api-pin.ts";
 
 export interface GenerateOptions {
   force?: boolean;
@@ -99,11 +100,13 @@ export async function generatePlugin(
 
   const content = `// An exact version, not a range: what the package says about the core it needs
 // then matches what this plugin was built against. Raise it to use something newer.
-import type { DunePlugin } from "jsr:@dune/plugin-api@1.3.0";
+import { type DunePlugin, MIN_CORE_VERSION } from "${PLUGIN_API_SPECIFIER}";
 
 const plugin: DunePlugin = {
   name: "${slug}",
   version: "0.1.0",
+  // The oldest @dune/core this runs on; follows the pinned version above.
+  requiresCore: MIN_CORE_VERSION,
   hooks: {
     // Run code at lifecycle events. A few examples — uncomment what you need:
 

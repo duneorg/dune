@@ -47,7 +47,7 @@
     "./watchdog": "./src/runtime/watchdog.ts"
   },
   "imports": {
-    "@dune/plugin-api": "jsr:@dune/plugin-api@^1.2.0",
+    "@dune/plugin-api": "jsr:@dune/plugin-api@2.0.0",
     "@dune/theme-api": "jsr:@dune/theme-api@^1",
     "fresh": "jsr:@fresh/core@^2",
     "preact": "npm:preact@^10",

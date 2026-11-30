@@ -4,11 +4,7 @@
  * Each test uses an isolated temporary directory to avoid cross-test pollution.
  */
 
-import {
-  assertEquals,
-  assertMatch,
-  assertStringIncludes,
-} from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { join } from "@std/path";
 import {
   generateCommand,
@@ -20,15 +16,13 @@ import {
   generateTheme,
 } from "../../src/cli/generate.ts";
 import { pluginCreateCommand } from "../../src/cli/plugin.ts";
+import { PLUGIN_API_SPECIFIER } from "../../src/cli/plugin-api-pin.ts";
 import { createStorage } from "../../src/storage/mod.ts";
 import { loadForm } from "../../src/forms/loader.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/** A scaffold pins `@dune/plugin-api` to an exact version, never a range. */
-const EXACT_PLUGIN_API = /"jsr:@dune\/plugin-api@\d+\.\d+\.\d+"/;
 
 async function withTempSite(
   fn: (root: string) => Promise<void>,
@@ -90,7 +84,8 @@ Deno.test("generate:plugin creates plugins/{name}/index.ts", async () => {
     assertStringIncludes(content, "hooks: {");
     assertStringIncludes(content, "onSearchEngineCreate");
     assertStringIncludes(content, "export default plugin");
-    assertMatch(content, EXACT_PLUGIN_API);
+    assertStringIncludes(content, `"${PLUGIN_API_SPECIFIER}"`);
+    assertStringIncludes(content, "requiresCore: MIN_CORE_VERSION,");
   });
 });
 
@@ -99,7 +94,8 @@ Deno.test("plugin:create pins plugin-api to an exact version", async () => {
     await pluginCreateCommand(root, "my-plugin");
 
     const content = await readFile(join(root, "plugins", "my-plugin", "mod.ts"));
-    assertMatch(content, EXACT_PLUGIN_API);
+    assertStringIncludes(content, `"${PLUGIN_API_SPECIFIER}"`);
+    assertStringIncludes(content, "requiresCore: MIN_CORE_VERSION,");
   });
 });
 

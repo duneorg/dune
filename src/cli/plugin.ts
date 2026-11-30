@@ -17,6 +17,7 @@
  */
 
 import { resolveDataDir } from "../forms/config.ts";
+import { PLUGIN_API_SPECIFIER } from "./plugin-api-pin.ts";
 import { parse as parseYaml } from "@std/yaml";
 import { join } from "@std/path";
 import { createStorage } from "../storage/mod.ts";
@@ -460,7 +461,7 @@ export async function pluginCreateCommand(
 
 // An exact version, not a range: what the package says about the core it needs
 // then matches what this plugin was built against. Raise it to use something newer.
-import type { DunePlugin } from "jsr:@dune/plugin-api@1.3.0";
+import { type DunePlugin, MIN_CORE_VERSION } from "${PLUGIN_API_SPECIFIER}";
 
 export interface ${toPascalCase(pluginName)}Config {
   // Define your plugin's configuration fields here.
@@ -480,6 +481,8 @@ export default function create${toPascalCase(pluginName)}(
     name: "${pluginName}",
     version: "0.1.0",
     description: "A Dune CMS plugin",
+    // The oldest @dune/core this runs on; follows the pinned version above.
+    requiresCore: MIN_CORE_VERSION,
 
     // Optional: declare plugins this plugin depends on.
     // dependencies: ["other-plugin-name"],

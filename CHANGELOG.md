@@ -13,7 +13,8 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Changed
 
-- **`plugin:create` and `generate:plugin` pin `@dune/plugin-api` to an exact version (#183).** A constant the package exports about core then has the value of the version the plugin was built against, not of whichever one gets installed.
+- **Core and its plugin scaffolds pin `@dune/plugin-api` to an exact version, 2.0.0 (#183).** `plugin:create` and `generate:plugin` write the same version and set `requiresCore: MIN_CORE_VERSION`, which then has the value of the version the plugin was built against, not of whichever one gets installed.
+- **`PLUGIN_API_VERSION` from `@dune/core/plugins` is `"2.0"`, the version of the package core is tested against, not `"0.7"` (#183).** Deprecated, removal in 1.0: use `requiresCore`.
 
 ### Added
 

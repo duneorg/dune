@@ -12,7 +12,13 @@
 
 import { assertEquals } from "@std/assert";
 import type * as P from "@dune/plugin-api";
-import { isDuneError as pluginIsDuneError } from "@dune/plugin-api";
+import {
+  isDuneError as pluginIsDuneError,
+  PLUGIN_API_VERSION as PACKAGE_PLUGIN_API_VERSION,
+} from "@dune/plugin-api";
+import denoJson from "../../deno.json" with { type: "json" };
+import { PLUGIN_API_SPECIFIER } from "../../src/cli/plugin-api-pin.ts";
+import { PLUGIN_API_VERSION as CORE_PLUGIN_API_VERSION } from "../../src/plugins/mod.ts";
 import type { PageIndex } from "../../src/content/types.ts";
 import type {
   ContentApi,
@@ -52,6 +58,7 @@ import type {
 import type { ScheduledAction } from "../../src/workflow/types.ts";
 import type { PluginApp, PluginRouteContext } from "../../src/plugin-api/app.ts";
 import type { PluginServices } from "../../src/plugin-api/services.ts";
+import type { PluginEditorResolution } from "../../src/auth/editor.ts";
 import type { User, UserCreate } from "../../src/auth/types.ts";
 import type { UserStore } from "../../src/auth/user-store.ts";
 import type { Session } from "../../src/session/types.ts";
@@ -101,6 +108,9 @@ import type {
 import { isDuneError as coreIsDuneError } from "../../src/plugin-api/errors.ts";
 import { capabilityKey as coreCapabilityKey } from "../../src/plugin-api/capabilities.ts";
 
+type TransformPage = NonNullable<ResponseTransformContext["page"]>;
+type PackageTransformPage = NonNullable<P.ResponseTransformContext["page"]>;
+
 // Both directions: identical on both sides.
 function same<A, B>(..._ok: [A] extends [B] ? ([B] extends [A] ? [] : [never]) : [never]): void {}
 // Core -> package only: core hands out something wider.
@@ -124,6 +134,8 @@ handsOut<WorkflowEngine, P.WorkflowEngine>();
 handsOut<Scheduler, P.Scheduler>();
 handsOut<StagingEngine, P.StagingEngine>();
 handsOut<RateLimiter, P.RateLimiter>();
+handsOut<PluginEditorResolution, P.PluginEditorResolution>();
+same<TransformPage["draft"], PackageTransformPage["draft"]>();
 handsOut<Logger, P.Logger>();
 
 // --- what a plugin hands in -----------------------------------------------
@@ -196,6 +208,15 @@ same<PageMovePayload, P.PageMovePayload>();
 same<FormSubmitPayload, P.FormSubmitPayload>();
 same<SystemActionPayload, P.SystemActionPayload>();
 same<AuthenticateResult, P.AuthenticateResult>();
+
+// Core's code states these as literals, so that it does not depend on the
+// package at runtime. The contract checked above is the pinned version's.
+Deno.test("core pins plugin-api to an exact version and states that version", () => {
+  const pin = denoJson.imports["@dune/plugin-api"];
+  assertEquals(/^jsr:@dune\/plugin-api@\d+\.\d+\.\d+$/.test(pin), true);
+  assertEquals(PLUGIN_API_SPECIFIER, pin);
+  assertEquals(CORE_PLUGIN_API_VERSION, PACKAGE_PLUGIN_API_VERSION);
+});
 
 Deno.test("isDuneError behaves the same in the package and in core", () => {
   const err = { code: "ssrf_blocked" };
