@@ -93,7 +93,7 @@ A page's `roles:` also applies to everything beneath it; `site.auth.default_role
 
 ### Markdown (`.md`) — default
 
-Standard Markdown with YAML frontmatter. HTML is sanitized unless `trusted_html: true` is set in `site.yaml` **or in the page's own frontmatter**, so anyone who can write a page file can turn sanitizing off for it.
+Standard Markdown with YAML frontmatter. HTML is sanitized unless `trusted_html: true` is set, site-wide in `site.yaml` or in a page's frontmatter. Use it only for content you fully trust.
 
 ### MDX (`.mdx`) — Markdown with JSX
 
