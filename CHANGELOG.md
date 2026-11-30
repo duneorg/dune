@@ -9,6 +9,12 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **`$VAR` works for OAuth credentials and email API keys (#201).** `site.auth.providers.{github,google,discord}.client_id` / `client_secret` and `site.email.{resend,postmark,sendgrid}.apiKey` were used literally, although documented as environment references. They now expand like the SMTP, payment and webhook secrets. An unset variable counts as a missing credential: the OAuth provider is not mounted (`auth.provider.misconfigured` is logged), and the email provider falls back to console. An OAuth provider block with an empty `client_secret` is now left out too.
+
 ## [0.37.2] — 2026-11-30
 
 ### Upgrading from 0.37.1
