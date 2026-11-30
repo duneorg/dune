@@ -9,6 +9,14 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **WebSockets work on sites with a login (#200).** With `auth:` configured, the site-user middleware replaced every request, so `Deno.upgradeWebSocket()` answered 101 but never took over the connection ("Invalid frame header" in browsers). The inline editor's live collaboration was lost, as was any socket opened by a TSX page handler. An upgrade request is now passed on as received. It therefore does not carry the internal `x-dune-user` header: read the user with `requireAuth()` (`@dune/core/auth/api-guard`) from the same core version. An upgrade that sends its own `x-dune-user` header is answered 400.
+
+---
+
 ## [0.37.2] — 2026-11-30
 
 ### Upgrading from 0.37.1
