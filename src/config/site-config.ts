@@ -270,7 +270,7 @@ export interface SiteConfig {
      * with `?error=`. The page at this path is never gated by `default_roles`.
      */
     login_path?: string;
-    /** OAuth provider credentials. */
+    /** OAuth provider credentials. `client_id` and `client_secret` support "$ENV_VAR" expansion. */
     providers?: {
       github?: { client_id: string; client_secret: string };
       google?: { client_id: string; client_secret: string };
@@ -437,6 +437,7 @@ export interface SiteConfig {
       /** Supports "$ENV_VAR" expansion */
       pass: string;
     };
+    /** `apiKey` supports "$ENV_VAR" expansion (all three providers). */
     resend?: { apiKey: string };
     postmark?: { apiKey: string };
     sendgrid?: { apiKey: string };
