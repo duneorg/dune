@@ -1,4 +1,4 @@
-import { matchesCron, nextRunAfter } from "./cron.ts";
+import { matchesCron, nextRunAfter, toDenoCron } from "./cron.ts";
 import type { JobContext, JobDefinition, JobState } from "./types.ts";
 import type { StorageAdapter } from "../storage/types.ts";
 import { logger } from "../core/logger.ts";
@@ -21,6 +21,41 @@ export interface JobSchedulerConfig {
   storage: StorageAdapter;
   /** Default per-job timeout in ms, overridable per job via JobDefinition.timeoutMs. Default: DEFAULT_JOB_TIMEOUT_MS (10 minutes). */
   defaultTimeoutMs?: number;
+  /**
+   * Tells apart schedulers sharing one process (the site id under multisite).
+   * `Deno.cron()` names must be unique per process.
+   */
+  namespace?: string;
+}
+
+type DenoCron = (
+  name: string,
+  schedule: string,
+  options: { signal?: AbortSignal },
+  handler: () => Promise<void>,
+) => Promise<void>;
+
+const CRON_NAME_MAX = 64;
+
+/**
+ * The `Deno.cron()` name of a job: `dune <job>`, or `dune <namespace> <job>`.
+ * Only letters, digits, whitespace, hyphens and underscores are accepted, up to
+ * 64 characters. When a part has to be altered or shortened to fit, a hash of
+ * the original is appended so that different jobs keep different names.
+ */
+function cronName(job: string, namespace?: string): string {
+  const parts = namespace === undefined ? [job] : [namespace, job];
+  const safe = parts.map((p) => p.replace(/[^A-Za-z0-9_-]/g, "-"));
+  const name = ["dune", ...safe].join(" ");
+  if (name.length <= CRON_NAME_MAX && safe.every((p, i) => p === parts[i])) return name;
+
+  // FNV-1a: stable across restarts and deployments.
+  let hash = 0x811c9dc5;
+  for (const char of JSON.stringify(parts)) {
+    hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193) >>> 0;
+  }
+  const suffix = ` ${hash.toString(16).padStart(8, "0")}`;
+  return name.slice(0, CRON_NAME_MAX - suffix.length) + suffix;
 }
 
 /**
@@ -45,6 +80,7 @@ export class JobScheduler {
   private readonly stateDir: string;
   private readonly storage: StorageAdapter;
   private readonly defaultTimeoutMs: number;
+  private readonly namespace: string | undefined;
   private tickTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
 
@@ -54,6 +90,7 @@ export class JobScheduler {
     this.stateDir = config.stateDir;
     this.storage = config.storage;
     this.defaultTimeoutMs = config.defaultTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
+    this.namespace = config.namespace;
   }
 
   /** Start the scheduler. Uses Deno.cron() on Deno Deploy, interval-based elsewhere. */
@@ -85,35 +122,42 @@ export class JobScheduler {
    * Use Deno.cron() on runtimes where it is available (Deno Deploy).
    * Deno.cron() manages its own scheduling at the platform level — no interval timer needed.
    * Each job gets its own named cron entry; they all share the same AbortController for shutdown.
+   * Deno.cron() evaluates schedules in UTC.
    */
   private startDenoNative(): void {
     const ac = new AbortController();
     this._cronAbort = ac;
-    // deno-lint-ignore no-explicit-any
-    const denoCron = (Deno as any).cron as (
-      name: string,
-      schedule: string,
-      handler: () => Promise<void>,
-      options?: { signal?: AbortSignal },
-    ) => Promise<void>;
+    const denoCron = (Deno as unknown as { cron: DenoCron }).cron;
 
     for (const def of this.definitions.values()) {
-      const d = def; // capture
-      denoCron(
-        `dune:${d.name}`,
-        d.schedule,
-        async () => {
-          await this.executeJob(d);
-        },
-        { signal: ac.signal },
-      ).catch((err: unknown) => {
+      const fail = (err: unknown) => {
         if (!this.stopped) {
           this.context.logger.error("jobs.cron_error", {
-            job: d.name,
+            job: def.name,
             error: err instanceof Error ? err.message : String(err),
           });
         }
-      });
+      };
+      const cron = toDenoCron(def.schedule);
+      if (!cron) {
+        fail(new Error(`Invalid cron schedule: "${def.schedule}"`));
+        continue;
+      }
+      // Deno.cron() throws synchronously on a bad or duplicate name. One job
+      // failing to register must not stop the others, or the server.
+      try {
+        denoCron(
+          cronName(def.name, this.namespace),
+          cron.schedule,
+          { signal: ac.signal },
+          async () => {
+            if (cron.weekdays && !cron.weekdays.has(new Date().getUTCDay())) return;
+            await this.executeJob(def);
+          },
+        ).catch(fail);
+      } catch (err) {
+        fail(err);
+      }
     }
   }
 

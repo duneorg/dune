@@ -91,6 +91,56 @@ export function matchesCron(expr: string, date: Date): boolean {
   );
 }
 
+/** A Dune cron expression rewritten for `Deno.cron()`. */
+export interface DenoCronSchedule {
+  schedule: string;
+  /**
+   * Set when the weekday could not go into `schedule`: the run must be skipped
+   * unless today's UTC weekday (0 = Sunday) is in this set.
+   */
+  weekdays?: Set<number>;
+}
+
+/**
+ * Rewrite a Dune cron expression so that `Deno.cron()` fires on the same
+ * minutes {@link matchesCron} accepts (in UTC). `Deno.cron()` numbers weekdays
+ * from 1 = Sunday, rejects 0, and runs when *either* day-of-month or weekday
+ * matches if both are restricted. So every field is spelled out as a value list
+ * (weekdays by name), and a restricted weekday next to a restricted
+ * day-of-month is returned for the caller to check.
+ *
+ * Returns null if the expression can never match.
+ */
+export function toDenoCron(expr: string): DenoCronSchedule | null {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return null;
+
+  const fields: { min: number; max: number; names?: Record<string, number> }[] = [
+    { min: 0, max: 59 },
+    { min: 0, max: 23 },
+    { min: 1, max: 31 },
+    { min: 1, max: 12, names: MONTH_NAMES },
+    { min: 0, max: 6, names: DOW_NAMES },
+  ];
+  const values = fields.map(({ min, max, names }, i) =>
+    Array.from({ length: max - min + 1 }, (_, n) => min + n)
+      .filter((v) => matchField(parts[i], v, names))
+  );
+  if (values.some((v) => v.length === 0)) return null;
+
+  const [minute, hour, dom, month, dow] = values.map((v, i) =>
+    v.length === fields[i].max - fields[i].min + 1 ? "*" : v.join(",")
+  );
+  const dayNames = Object.keys(DOW_NAMES);
+  const weekday = dow === "*" ? "*" : values[4].map((v) => dayNames[v]).join(",");
+  const checkWeekday = dom !== "*" && dow !== "*";
+
+  return {
+    schedule: [minute, hour, dom, month, checkWeekday ? "*" : weekday].join(" "),
+    ...(checkWeekday ? { weekdays: new Set(values[4]) } : {}),
+  };
+}
+
 /**
  * Compute the next time (inclusive of now+1min) that the cron expression fires.
  * Returns null if no match is found within one year.

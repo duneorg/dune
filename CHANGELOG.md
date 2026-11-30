@@ -18,6 +18,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Fixed
 
+- **Jobs run on runtimes with `Deno.cron()` (#189).** On Deno Deploy, or with `--unstable-cron`, starting the job scheduler threw: the call passed its arguments in the wrong order and used names `Deno.cron()` rejects. Schedules now mean the same as under the built-in scheduler (`1` is Monday, `0` is Sunday, day-of-month and weekday must both match), and sites with same-named jobs no longer collide under multisite. `Deno.cron()` evaluates schedules in UTC.
 - **Multisite `dune serve` now runs each site's schedulers (#121).** Jobs in `site.jobs` and scheduled publish / unpublish / archive actions never ran on a multisite install. Before upgrading one, check what is pending: overdue scheduled actions run within a minute or so of the first start, and declared jobs begin running on their schedule.
 
 - **`LoginForm`'s magic-link form works (#179).** It posted to `/auth/magic`, which has no POST route, and the send route read only JSON. The form now posts to `/auth/magic/send`, which also accepts a same-origin form post and answers it with a page. `next` (the component's `redirectTo`) is carried into the emailed link. JSON requests are answered as before.
