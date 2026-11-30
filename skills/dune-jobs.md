@@ -1,6 +1,6 @@
 # Skill: Dune Background Jobs
 
-Background jobs are cron-scheduled tasks defined as TypeScript files in `jobs/`. **Default auto-discovery (any `jobs/*.ts` file gets loaded and executed) is deprecated as a real code-execution risk** — write access to `jobs/` under auto-discovery is equivalent to remote code execution, since any file dropped there runs within one scheduler tick. Declare an explicit allowlist instead:
+Background jobs are cron-scheduled tasks defined as TypeScript files, normally in `jobs/`. **Only the files listed in `site.yaml` run:**
 
 ```yaml
 # site.yaml — top level, not nested under a "site:" key
@@ -9,7 +9,9 @@ jobs:
   - ./jobs/nightly-cleanup.ts
 ```
 
-Set `jobs: []` to disable all background jobs with no warning. Omitting `jobs:` entirely falls back to auto-discovery of everything under `jobs/*.ts` and logs a deprecation warning (`jobs.autodiscovery.deprecated`) on every startup where the directory exists — treat that warning as something to fix, not background noise. (`src/jobs/scanner.ts`.)
+There is no auto-discovery (removed in 0.36). Without a `jobs:` key **no job runs**; if `jobs/` contains `.ts` files, a `jobs.undeclared` warning is logged. `jobs: []` disables jobs without the warning. Paths are relative to the site root; an absolute path or one that leaves the root is skipped with an error. (`src/jobs/scanner.ts`.)
+
+**Jobs run under `dune serve`** (single-site and, since 0.37.2, each site of a multisite install). `dune dev` does not start the scheduler, and neither does a headless app that calls `createDuneApp()` or its own `main.ts`; use `dune jobs:run` to try a job.
 
 ---
 
@@ -38,7 +40,7 @@ export default async function handler(ctx: JobContext) {
 }
 ```
 
-The job name is the filename stem (`weekly-digest`). One job per file — a file without a `schedule` export or a default-export handler function is silently skipped, whether or not it's on the allowlist.
+The job name is the filename stem (`weekly-digest`), so two listed files with the same stem collide (the later one wins). One job per file. A listed file without a `schedule` export is skipped silently; one without a default-export function logs `jobs.load.missing_handler`; one that fails to import logs `jobs.load.failed`.
 
 ### Cron expression format
 
@@ -49,7 +51,24 @@ The job name is the filename stem (`weekly-digest`). One job per file — a file
 "0 2 1 * *"       1st of every month at 02:00
 ```
 
-Standard five-field cron: `minute hour day-of-month month day-of-week`. Dune's own minimal parser (`src/jobs/cron.ts`) handles `*`, `*/n` steps, `n-m` ranges, `n,m` lists, and named days (`MON`–`SUN`). **It does not support `@` macros (`@daily`, `@hourly`), a seconds field, or `L`/`W`/`#` extensions** — those are silently either rejected or parsed incorrectly, so stick to the five plain fields above.
+Five fields: `minute hour day-of-month month day-of-week` (`src/jobs/cron.ts`).
+
+| Syntax | Meaning |
+|--------|---------|
+| `*` | every value |
+| `*/n` | every n-th value, counted from the field's first: 0 for minute, hour and weekday, **1 for day-of-month and month**. `*/2` in day-of-month is the 1st, 3rd, 5th; `*/3` in month is Jan, Apr, Jul, Oct |
+| `n-m` | inclusive range |
+| `n-m/s` | every s-th value from `n`, not past `m` (`1-5/2` = 1, 3, 5) |
+| `n/s` | from `n` in steps of `s`, no upper bound |
+| `a,b-c,d-e/s` | list; each item may be a value, range or step |
+| `JAN`–`DEC`, `SUN`–`SAT` | month and weekday names, also in ranges and steps |
+
+- **Sunday is `0`.** As a single value or at the end of a range it may also be `7`, and `SUN` can end a range: `5-7` and `MON-SUN` include Sunday.
+- **All five fields must match.** With both day-of-month and weekday restricted, `0 9 13 * FRI` runs only on a Friday the 13th. Standard cron would run on either; Dune does not.
+- **Time zone:** the built-in scheduler uses the server process's local time. Under `Deno.cron()` schedules are evaluated in **UTC**.
+- **No `@` macros (`@daily`), no seconds field, no `L`/`W`/`#`.** An unsupported expression is not rejected at load time; with the built-in scheduler it never fires, or not when you expect.
+
+The `*/n` base for day-of-month and month and the Sunday range end changed in 0.37.2. To keep the old dates of a `*/2` day-of-month schedule, write `2-31/2`; for `*/3` in month, `3-12/3`.
 
 ---
 
@@ -83,7 +102,7 @@ jobs/
   reindex-search.ts      → name: "reindex-search",  schedule: "*/30 * * * *"
 ```
 
-Every file you want to actually run must also be listed in `site.yaml`'s `jobs:` array (see the top of this file) — being present in `jobs/` is not sufficient once you've moved off the deprecated auto-discovery default.
+Being present in `jobs/` is not enough: every file that should run must be listed in `site.yaml`'s `jobs:` array (see the top of this file).
 
 ---
 
@@ -110,16 +129,18 @@ dune jobs:list              # list all registered jobs with status
 dune jobs:run weekly-digest # trigger a job immediately (dev/ops use only)
 ```
 
-`dune jobs:run` is for development and operational use — do not call it from application code or other job handlers.
+Both read the same `jobs:` list. `dune jobs:run` is for development and operational use — do not call it from application code or other job handlers. **It prints "Done" even when the handler threw:** look for the `jobs.handler_failed` line, or run `dune jobs:list` for the status and error.
 
 ---
 
 ## Error handling
 
 When a handler throws, Dune (`src/jobs/scheduler.ts`):
-1. Logs the error with structured output
+1. Logs `jobs.handler_failed`
 2. Records `status: "errored"` and `lastError` in the persisted state file
 3. Continues scheduling future runs — **no retry**
+
+A job whose previous run is still `running` is skipped (`jobs.already_running`). If the process dies in the middle of a run, the state file keeps `"status": "running"` and every later run is skipped: delete `{runtime_dir}/jobs/{name}.json` (default `.dune/admin/jobs/`) to unblock it.
 
 The next scheduled run is the natural retry for transient failures. For jobs that must not miss an execution or must retry on failure, use the escape hatch.
 
@@ -140,28 +161,22 @@ export default async function handler(ctx: JobContext) {
 
 ## Multi-process warning
 
-If `workers > 1` in your deploy config and background jobs are defined, Dune emits a startup warning (`jobs.multiprocess`):
+If the `DUNE_WORKERS` environment variable is greater than 1 and background jobs are defined, Dune emits a startup warning (`jobs.multiprocess`):
 
-```
-⚠ Background jobs are defined but workers > 1. Every worker process will
-  run every job — this causes duplicate execution. Use a single worker
-  process or move to a queue-backed job runner.
-```
-
-**The warning does not prevent startup.** It is your signal to either reduce to a single worker or use the escape hatch.
+Every worker process runs every job, so each execution is duplicated. **The warning does not prevent startup.** It is your signal to either reduce to a single worker or use the escape hatch.
 
 ---
 
 ## Runtime detection
 
-| Environment | Scheduler |
-|------------|-----------|
-| Deno Deploy (or anywhere `Deno.cron` exists) | `Deno.cron()` — native, platform-managed |
-| Self-hosted | A minute-tick `setTimeout` loop inside `JobScheduler`, matching each job's cron expression against Dune's own parser (`src/jobs/cron.ts`) — **not an external `cron` npm/JSR library** |
+| Runtime | Scheduler |
+|---------|-----------|
+| `Deno.cron()` exists (Deno Deploy, or `--unstable-cron`) | `Deno.cron()`, platform-managed, **UTC** |
+| Otherwise | A once-a-minute `setTimeout` loop in `JobScheduler`, **local time** |
 
-The job definition format is identical in both environments; `JobScheduler.start()` detects `typeof Deno.cron === "function"` and picks the path automatically. Self-hosted resolution is whole-minute — a job scheduled for a specific minute fires within that minute's tick, not sub-minute precision.
+`JobScheduler.start()` picks automatically. The job file is the same in both, and so is the meaning of a schedule apart from the time zone: Dune rewrites the expression for `Deno.cron()` (`toDenoCron()`), so `1` is Monday, `0` is Sunday and day-of-month plus weekday must both match. An expression that can never match (30 February) logs `jobs.cron_error` there. Jobs with the same name in different sites of a multisite install do not collide. Resolution is whole minutes.
 
-**The cron string is parsed by two different engines depending on environment.** On Deno Deploy, `schedule` is handed straight to `Deno.cron()` — Deno's own runtime parses it, not `src/jobs/cron.ts`. Self-hosted uses Dune's minimal parser exclusively. Both accept the same plain five-field syntax shown above, but if you're relying on something exotic working because it happened to parse in one environment, verify it in the other before deploying.
+(Before 0.37.2 the scheduler threw when starting on a runtime with `Deno.cron()`, and multisite installs ran no jobs.)
 
 ---
 
@@ -179,9 +194,9 @@ This is a DIY pattern, not something Dune ships or documents end-to-end — noth
 
 ## Gotchas
 
-**Auto-discovery is deprecated and a real security risk, not just legacy convenience.** Declare `jobs:` explicitly in `site.yaml`. Anyone who can write to `jobs/` on an auto-discovery site can get arbitrary code executed within a minute.
+**No `jobs:` list means no jobs.** Auto-discovery is gone because anyone who could write to `jobs/` could run code on the server. Listed job files run with the server's full permissions, so protect them accordingly.
 
-**`schedule` is required, and files not on the `jobs:` allowlist don't run even if present in `jobs/`.** Two separate reasons a file might not fire — check both.
+**A job that never fires:** check that it is on the `jobs:` list, exports `schedule`, and that the site runs under `dune serve`.
 
 **One job per file.** The job name comes from the filename stem. Exporting multiple schedules from one file is not supported — create separate files.
 
@@ -209,6 +224,6 @@ export default async function handler(ctx: JobContext) {
 
 **No retry on error.** Errors are logged and the job waits for its next scheduled run. If your job sends an email or charges a card and fails halfway through, you need idempotency logic in the handler — not retry configuration.
 
-**No `@` macros, seconds field, or `L`/`W`/`#` cron extensions.** Dune's parser only supports the five plain fields shown above.
+**Day-of-month and weekday are combined with AND**, unlike standard cron. See "Cron expression format".
 
-**Multi-process duplicates are silent after the one startup warning.** Each worker runs each job independently with no coordination. Verify your worker count before deploying jobs to production — don't rely on remembering the warning.
+**Multi-process duplicates are silent after the one startup warning** (which depends on `DUNE_WORKERS` being set). Each process runs each job independently with no coordination. Verify your worker count before deploying jobs to production — don't rely on remembering the warning.

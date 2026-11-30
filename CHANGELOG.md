@@ -9,6 +9,12 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **The agent skills copied into new sites match 0.37.2.** `dune-jobs`, `dune-auth`, `dune-content` and `dune-plugin-authoring` still described job auto-discovery, no password login, a `draft:` field and `^` plugin ranges, among others. Run `dune update:skills` to refresh an existing site once you are on a release that has this.
+
 ## [0.37.2] — 2026-11-30
 
 ### Upgrading from 0.37.1

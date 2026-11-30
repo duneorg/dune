@@ -15,9 +15,9 @@ plugins/
   simple-plugin.ts  ← single-file plugins can live here directly
 ```
 
-Dune does not scan `plugins/` automatically by default — plugins must be registered (see below). Do not place plugin files anywhere else in the project.
+Dune does not scan `plugins/` automatically by default — plugins must be registered (see below). `plugins/` is the convention; keep local plugins there.
 
-There *is* an opt-in auto-discovery mode (`src/plugins/loader.ts`): set `auto_discover_plugins: true` at the top level of `site.yaml` and every file directly under `plugins/` loads without a `plugins:` entry. It's off by default deliberately — the loader's own comment notes that loading an arbitrary `.ts` file out of that directory executes its module code at startup, so this is a real code-execution surface once enabled, same category of risk as the (also opt-in, also off-by-default) job auto-discovery covered in `dune-jobs`. Explicitly-declared plugins in `plugins:` always take priority over auto-discovered ones with the same effect.
+There *is* an opt-in auto-discovery mode (`src/plugins/loader.ts`): set `auto_discover_plugins: true` at the top level of `site.yaml` and every file directly under `plugins/` loads without a `plugins:` entry. It's off by default deliberately — the loader's own comment notes that loading an arbitrary `.ts` file out of that directory executes its module code at startup, so this is a real code-execution surface once enabled, which is why background jobs have no auto-discovery at all (see `dune-jobs`). Explicitly-declared plugins in `plugins:` always take priority over auto-discovered ones with the same effect.
 
 ---
 
@@ -29,6 +29,7 @@ plugins:
   - src: ./plugins/my-plugin/mod.ts    # local plugin — relative to site root
   - src: jsr:@dune/blog@^1.2.0         # JSR plugin — pin the version
   - src: npm:dune-comments@^2.0.0      # npm plugin — pin the version
+  # https: plugins additionally need integrity: "sha256-…"
 ```
 
 Everything uses `src:` — there is no separate `spec:` key. `PluginEntry` (`src/config/dune-config.ts`) has one required field; whether it's local or remote is inferred entirely from the value's prefix (`jsr:`, `npm:`, `https:`, or a bare/`./`-relative path). A plugin entry written with `spec:` instead of `src:` won't load — the loader only ever reads `entry.src`, so it resolves to `undefined` and fails. `dune validate` requires remote (`jsr:`/`npm:`/`https:`) specs to include a version pin.
@@ -48,18 +49,36 @@ Read it back inside any hook via `ctx.config.plugins["my-plugin"]` (keyed by the
 
 ## Minimal plugin shape
 
+```json
+// deno.json — an exact version, no ^
+{ "imports": { "@dune/plugin-api": "jsr:@dune/plugin-api@2.0.0" } }
+```
+
 ```ts
 // plugins/my-plugin/mod.ts
-import type { DunePlugin } from "@dune/plugin-api";
+import { type DunePlugin, MIN_CORE_VERSION } from "@dune/plugin-api";
 
 export default {
   name: "my-plugin",
   version: "1.0.0",
+  requiresCore: MIN_CORE_VERSION,
   hooks: {},
 } satisfies DunePlugin;
 ```
 
 `satisfies DunePlugin` catches shape errors at compile time. Always use it.
+
+A plugin in the site's own `plugins/` folder resolves the bare name through the site's `deno.json`; `dune plugin:create` and `dune generate:plugin` write the full specifier `jsr:@dune/plugin-api@2.0.0` instead. The snippets below use the bare name.
+
+### Pin the contract exactly and declare `requiresCore`
+
+- **Pin `@dune/plugin-api` to one exact version** (`2.0.0`), never `^2` or `^1.x`.
+- **Set `requiresCore: MIN_CORE_VERSION`** from that package; do not write your own number. It is the oldest `@dune/core` implementing that contract version (`"0.37.2"` for 2.0.0). With a range, the constant would come from whichever version got installed, and core could refuse the plugin for something it never uses.
+- On an older core the loader skips the plugin and logs `plugins.load.core_too_old`. A missing or unreadable value never blocks a plugin; cores before 0.37.1 ignore the field.
+- Core 0.37.1 and older do not satisfy a plugin pinning 2.0.0.
+- `PLUGIN_API_VERSION` from `@dune/core/plugins` is deprecated (removal in 1.0); use `requiresCore`.
+
+Take contract types from `@dune/plugin-api`. The `@dune/core/hooks`, `/config`, `/auth/types`, `/i18n`, `/inline-edit` and `/content/*` helper subpaths were removed in 0.37 (`@dune/core/content/types` and `@dune/core/content` remain); a plugin importing a removed path does not load.
 
 ---
 
@@ -88,7 +107,7 @@ There is **no** `email` or `db` field on this context — nothing is injected fo
 
 **`ctx.content` is the same `ContentApi` — `.pages()`, `.page()`, `.search()`, `.taxonomy()` — that `bootstrap.contentApi` exposes**, injected via `hooks.setContentApi()`. It's `undefined`, not a query-capable stub, for the handful of hooks that fire before `bootstrap()` finishes building it: `onConfigLoaded`, `onStorageReady`, `onContentIndexReady`, `onSearchRecordsCollect`, `onSearchEngineCreate`. Present for every other live hook (`onPageCreate`/`onPageUpdate`/`onPageDelete`/`onWorkflowChange`, `onRequest`, `onCacheInvalidate`, `onRebuild`, `onThemeSwitch`). **Also `undefined` on the lightweight, standalone `HookRegistry` instances `content:create` and `migrate:*` (with `--fire-hooks`) build outside a full `bootstrap()`** — those never call `setContentApi()` at all. `content:delete` is not in that group; it runs through a real `bootstrap()`, so its `onPageDelete` gets a working `ctx.content`. Always guard with `ctx.content?.` unless you've confirmed your specific hook only ever fires post-bootstrap. `onContentIndexReady`'s `data` (the raw `PageIndex[]`) is still the only thing available during the earliest bootstrap hooks — filter/map that array directly there instead.
 
-`data`'s shape is different per event — some examples: `onConfigLoaded` → `DuneConfig`; `onContentIndexReady` → `PageIndex[]`; `onRequest` → `Request` directly (not wrapped); `onPageCreate` → `{ sourcePath, title, actor? }`; `onPageUpdate`/`onPageDelete` → `{ sourcePath, actor? }`; `onPageMove` → `{ moves: [{ from, to }], actor? }`; `onWorkflowChange` → `{ sourcePath, from, to }` (`WorkflowStatus`). `actor` is the name of the person who made the write, when a person did (an admin, the inline-edit bar); it is absent for CLI and automated writes. Check `src/hooks/types.ts`'s `HookEvent` union and the actual `hooks.fire()` call site for a given event (not just the docs) for its real shape — see the note below on hooks that are declared but never fired.
+`data`'s shape is different per event — some examples: `onConfigLoaded` → `DuneConfig`; `onContentIndexReady` → `PageIndex[]`; `onRequest` → `Request` directly (not wrapped); `onPageCreate` → `{ sourcePath, title, actor? }`; `onPageUpdate`/`onPageDelete` → `{ sourcePath, actor? }`; `onPageMove` → `{ moves: [{ from, to }], actor? }`; `onWorkflowChange` → `{ sourcePath, from, to }` (`WorkflowStatus`). `actor` is the name of the person who made the write, when a person did (an admin, the inline-edit bar); it is absent for CLI and automated writes. Check the `HookEvent` union in `@dune/plugin-api` and the actual `hooks.fire()` call site for a given event (not just the docs) for its real shape.
 
 ---
 
@@ -201,10 +220,10 @@ export default {
     if (!purgeUrl) return; // feature not configured — register nothing
 
     hooks.on("onCacheInvalidate", async () => {
-      // Real payload is {} — no per-key data. Every fire() call site for
-      // this event (src/core/engine.ts's onRebuild-adjacent invalidation,
-      // plugin-admin's theme-config save route) passes an empty object;
-      // it's a "the whole page cache is stale" signal, not scoped to one key.
+      // Real payload is {} — no per-key data. Core only listens for this
+      // event; whoever changes something that affects rendering fires it (the
+      // admin does on a theme-config save). It means "the whole page cache is
+      // stale", not one key. Content rebuilds fire onRebuild instead.
       await fetch(purgeUrl, { method: "POST" });
     });
   },
@@ -213,7 +232,7 @@ export default {
 
 `hooks: {}` on the plugin object is still required (`DunePlugin.hooks` isn't optional) even if you register everything dynamically through `setup()` instead.
 
-**Every hook in `HookEvent` is fired.** `onRouteResolved`, `onPageLoaded`, `onAfterRender` and `onResponse` used to be declared and never fired; they were removed in 0.36, so registering one is a type error. For the rendered page use `transformResponse` (it sees the finished `Response`); for the template props use `onBeforeRender`. Page-mutation events (`onPageCreate`/`onPageUpdate`/`onPageDelete`/`onPageMove`/`onWorkflowChange`) are fired by whoever writes the page, so a plugin that writes pages must fire them itself, naming the person in `actor` when there is one.
+**No hook is declared but dead.** `onRouteResolved`, `onPageLoaded`, `onAfterRender` and `onResponse` used to be declared and never fired; they were removed in 0.36, so registering one is a type error. For the rendered page use `transformResponse` (it sees the finished `Response`); for the template props use `onBeforeRender`. Page-mutation events (`onPageCreate`/`onPageUpdate`/`onPageDelete`/`onPageMove`/`onWorkflowChange`) are fired by whoever writes the page, so a plugin that writes pages must fire them itself, naming the person in `actor` when there is one.
 
 ---
 
@@ -290,13 +309,15 @@ export default {
 
 ### Routes registered directly in `mount()` are not behind the admin
 
-A route you register with `app.get()`/`app.post()` in your own `mount()` runs outside the admin's middleware (mounts run in registration order and the admin mounts last), so it has **no** admin authentication, CSRF check or permission check, and the admin's `withGuards()` helper cannot work there (it needs the admin's per-request state). Never put an admin-only operation there; contribute it as `admin.routes`. If your route needs to know who the admin is, ask the `editor.session` capability: keep `api.capabilities` from `setup(api)` and call `capabilities.get("editor.session")?.authenticate(req)` at request time (it returns `{ authenticated, user? }`; with no admin installed it is `undefined`). Headless-mode developers who call `mountDuneAdmin(app, ctx)` themselves and register routes *after* it may wrap those with `withGuards()` from `@dune/plugin-admin/admin/guards`.
+A route you register with `app.get()`/`app.post()` in your own `mount()` runs outside the admin's guards, so it has **no** admin authentication, CSRF check or permission check, and the admin's `withGuards()` helper cannot work there (it needs the admin's per-request state). Never put an admin-only operation there; contribute it as `admin.routes`. If your route needs to know who is editing, use `runtime.resolveEditor(req)` (see "Who is editing" below). Headless-mode developers who call `mountDuneAdmin(app, ctx)` themselves and register routes *after* it may wrap those with `withGuards()` from `@dune/plugin-admin/admin/guards`.
 
 ### `publicRoutes` — declarative public-facing routes
 
 For routes on the *public* site (not under the admin prefix), `publicRoutes` is a simpler declarative alternative to registering them yourself via `mount()`:
 
 ```ts
+import type { FreshContext } from "fresh";
+
 export default {
   name: "my-plugin",
   version: "1.0.0",
@@ -305,7 +326,8 @@ export default {
     {
       path: "/newsletter/confirm",
       method: "GET",              // "GET" | "POST" | "PUT" | "DELETE" | "ALL" — default "GET"
-      handler: async (ctx) => {
+      // annotate as FreshContext to get ctx.render(); the contract type has none
+      handler: async (ctx: FreshContext) => {
         const token = ctx.url.searchParams.get("token");
         return ctx.render(<ConfirmPage token={token} />);
       },
@@ -315,9 +337,9 @@ export default {
 } satisfies DunePlugin;
 ```
 
-Registered before Dune's content catch-all, so a `publicRoutes` entry takes priority over a content page at the same path. Handlers get a full Fresh context (`ctx.render()`, islands, middleware) — unlike `mount()`, you don't need the raw `app` reference. These routes are **not** admin-guarded (no permission check, no auth) — that's the tradeoff for being public in the first place; add your own check inside the handler if the route needs one.
+Registered before Dune's content catch-all, so a `publicRoutes` entry takes priority over a content page at the same path. Core passes a full Fresh context (`ctx.render()`, islands) — unlike `mount()`, you don't need the `app` reference. The site-login middleware runs after these routes are registered, so `ctx.state.siteUser` is not set here; to recognise an editor use `runtime.resolveEditor()`. These routes are **not** admin-guarded (no permission check, no auth) — that's the tradeoff for being public in the first place; add your own check inside the handler if the route needs one.
 
-**`publicRoutes` and the `admin.*` contributions are wired up differently — `publicRoutes` is `@dune/core`-owned, `admin.pages` and `admin.routes` are read by the admin package.** `bootstrap()` collects every plugin's `publicRoutes` onto `BootstrapResult.pluginPublicRoutes`, and `createDuneApp()` itself registers them as live Fresh routes (`registerPluginPublicRoutes()`, `src/runtime/register-plugin-routes.ts`) — this works in every `createDuneApp()` context: no `@dune/plugin-admin` installed, `dune mcp:serve`'s lightweight bootstrap, all of it. The admin contributions are different: only the admin package reads them (`capabilities.list(ADMIN_PAGES)` / `(ADMIN_ROUTES)`), because mounting them means enforcing each route's authentication, CSRF and declared `permission` through the admin's own auth system — something `@dune/core` has no reason to depend on. So they need `jsr:@dune/plugin-admin` listed under `plugins:` in the normal `dune serve`/`dune dev` path, or an explicit `mountDuneAdmin(app, ctx)` call in headless mode — skip both and they go dark with no error, while `publicRoutes` keeps working regardless.
+**`publicRoutes` and the `admin.*` contributions are wired up differently — `publicRoutes` is `@dune/core`-owned, `admin.pages` and `admin.routes` are read by the admin package.** `bootstrap()` collects every plugin's `publicRoutes` onto `BootstrapResult.pluginPublicRoutes`, and `createDuneApp()` itself registers them as live Fresh routes (`registerPluginPublicRoutes()`, `src/runtime/register-plugin-routes.ts`) — this works in every `createDuneApp()` app, with or without `@dune/plugin-admin`. The admin contributions are different: only the admin package reads them (`capabilities.list(ADMIN_PAGES)` / `(ADMIN_ROUTES)`), because mounting them means enforcing each route's authentication, CSRF and declared `permission` through the admin's own auth system — something `@dune/core` has no reason to depend on. So they need `jsr:@dune/plugin-admin` listed under `plugins:` in the normal `dune serve`/`dune dev` path, or an explicit `mountDuneAdmin(app, ctx)` call in headless mode — skip both and they go dark with no error, while `publicRoutes` keeps working regardless.
 
 `registerPluginPublicRoutes()` is not exported: build the app with `createDuneApp()`, which registers `publicRoutes` (and the form and webhook endpoints) itself.
 
@@ -343,7 +365,38 @@ Use the most restrictive permission that still allows the action.
 
 ## Writing content from a plugin, and serving the inline editor
 
-**Who is editing.** Core decides, once per request: a signed-in site user, or the user of the `editor.session` provider, who holds `pages.update` by `authz.check()`. A plugin does not re-derive it. For a plugin route outside the admin, read a site user with `getUser(req)` (`@dune/core/auth/types`) or ask `capabilities.get("editor.session")?.authenticate(req)`; for the permission use `services.authz` (it can seed tuples for your own accounts with `seedAdminTuples`; the check itself is `runtime.authz?.check(...)` on `{ type: "app", id: "site" }`).
+### Who is editing
+
+Core decides: a signed-in site user, or the user of the `editor.session` provider (the admin's accounts), who holds `pages.update` by `authz.check()`. A plugin does not re-derive it. For a route of your own, call `runtime.resolveEditor(req)` (since 0.37.2); take `runtime` from `mount()`:
+
+```ts
+// plugins/my-plugin/mod.ts
+import { type DunePlugin, MIN_CORE_VERSION } from "@dune/plugin-api";
+
+export default {
+  name: "my-plugin",
+  version: "1.0.0",
+  requiresCore: MIN_CORE_VERSION,
+  hooks: {},
+  mount({ app, runtime }) {
+    app.post("/my-plugin/save", async (ctx) => {
+      const result = await runtime.resolveEditor(ctx.req);
+      if (!result.ok) return new Response(null, { status: result.status });
+      // pages.update is already checked; ask for anything beyond it
+      if (!await result.can("pages.create")) return new Response(null, { status: 403 });
+      // result.editor: { id, username, roles, relation, source }
+      return Response.json({ by: result.editor.username });
+    });
+  },
+} satisfies DunePlugin;
+```
+
+- `{ ok: false, status: 401 }`: nobody signed in. `403`: not an editor, or a mutating request that is not same-origin.
+- **GET, HEAD and OPTIONS are not origin-checked.** A WebSocket upgrade is a GET, so such a route must compare the `Origin` header with its own host itself.
+- It answers 401 during `mount()` and wherever the site is not served by `createDuneApp()` (a headless entrypoint calling `mountPlugins()`, for instance).
+- `editor.relation` is `admin`, `editor` or `author`. An `author` may only edit pages it created (`createdBy` in frontmatter); your handler must apply that.
+
+For authz checks on other users use `runtime.authz?.check(...)` on `{ type: "app", id: "site" }`; `services.authz.seedAdminTuples()` seeds tuples for your own accounts.
 
 **Serving the editor.** The `editor.inline` slot is how `@dune/plugin-inline-edit` plugs in. Core owns `/api/inline-edit/*`: it resolves the editor, checks `pages.update` and (for writes) that the request is same-origin, then calls your `InlineEditManager`: `handleUpgrade(req, user)` for the WebSocket and `handleRequest(req, { editor, path, pageFrontmatter })` for every other request below `/api/inline-edit/`. You choose the routes and apply page-specific rules (which file types, whose pages: `editor.roles`, `pageFrontmatter(sourcePath)`); return 404 for a path you do not serve. Fire `onPageUpdate` with `actor: editor.username` after a write.
 
@@ -383,17 +436,17 @@ Deno.test("my plugin", async () => {
 
 ## Gotchas
 
-**Wrong file location.** Plugin files must be in `plugins/`. Placing them in `src/`, `routes/`, or the project root means they won't be found by `dune validate` and the plugin spec won't resolve correctly.
+**A file in `plugins/` is not loaded by itself.** It needs a `plugins:` entry in `site.yaml` (or the opt-in `auto_discover_plugins`).
 
 **A route you register in `mount()` is not behind the admin — contribute admin-only routes as `admin.routes`.** `app.post("/admin/...")` in `mount()` has no authentication, CSRF check or permission check, and `withGuards()` cannot work there. `admin.pages` (GET) and `admin.routes` (any method) get all three from the admin, with no extra code.
 
 **`admin.pages` / `admin.routes` paths are relative to the admin prefix.** `path: "/my-plugin"` → `/admin/my-plugin`. Writing `path: "/admin/my-plugin"` double-prefixes to `/admin/admin/my-plugin`.
 
-**There is no `ctx.db` on any hook, ever.** `HookContext` only has `event`, `data`, `config`, `storage`, `stopPropagation`, `setData`, and an optional `jobs`. If your plugin needs the data layer, import `@dune/core/db` directly — it's never injected, regardless of config.
+**There is no `ctx.db` on any hook, ever.** `HookContext` only has `event`, `data`, `config`, `storage`, `stopPropagation`, `setData`, and optional `jobs` and `content`. If your plugin needs the data layer, import `@dune/core/db` directly — it's never injected, regardless of config.
 
 **`mount()` runs once at startup, after the Fresh `App` is ready.** Register routes and middleware there; don't rely on it for per-request async work — that belongs in the route handlers themselves.
 
-**Hook error handling is not uniform — check the caller before assuming.** `HookRegistry.fire()` itself (`src/hooks/registry.ts`) has no try/catch around handler calls. Whether a throwing hook is contained depends entirely on who calls `fire()`: the admin panel's page CRUD routes (`onPageCreate`/`onPageUpdate`/`onPageDelete`/`onWorkflowChange`) call it through `announcePageEvent()`, which catches a failing handler and logs a console warning; the request never fails because of a hook. Startup and engine-lifecycle hooks (`onConfigLoaded`, `onStorageReady`, `onContentIndexReady`, `onRebuild`, `onThemeSwitch`) are `await`ed directly with no catch — a throwing handler there propagates and can fail bootstrap or a rebuild. Don't assume either behavior; if a hook has a side effect that must succeed or must not silently vanish, handle its own errors explicitly and log them yourself.
+**Hook error handling is not uniform — check the caller before assuming.** `HookRegistry.fire()` itself (`src/hooks/registry.ts`) has no try/catch around handler calls. Whether a throwing hook is contained depends entirely on who calls `fire()`. The startup hooks (`onConfigLoaded`, `onStorageReady`, `onContentIndexReady`) are awaited with no catch, so a throwing handler fails bootstrap. `onRebuild` and `onThemeSwitch` failures are logged (`hooks.lifecycle_handler_failed`) and the rebuild stands. Writers of page events (the admin, MCP, `content:create`) contain failures in their own way. Don't assume either behavior; if a hook has a side effect that must succeed or must not silently vanish, handle its own errors explicitly and log them yourself.
 
 **Pin JSR/npm plugin versions.** `src: jsr:@dune/blog` without a version pinned fails validation. Use `^major.minor.patch` at minimum.
 

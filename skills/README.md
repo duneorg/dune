@@ -8,7 +8,7 @@ Each skill covers one domain: the pattern, minimal working examples, and the got
 
 | File | Topic | Reach for this when... |
 |------|-------|----------------------|
-| `dune-auth.md` | Public user authentication | Adding login/logout, configuring OAuth providers or magic link, protecting routes |
+| `dune-auth.md` | Public user authentication | Adding login/logout, configuring OAuth, magic link or password login, protecting routes |
 | `dune-authz.md` | Authorization via polizy | Checking permissions, adding users to groups, content gating, route middleware |
 | `dune-plugin-authoring.md` | Writing plugins | Creating a plugin, adding hooks, adding admin routes |
 | `dune-schemas.md` | DB data layer (`schemas/*.yaml`) | Defining database-backed models, querying app data, running migrations. Not for editor-managed content — that's Flex Objects, documented separately in `dune-docs`. |
