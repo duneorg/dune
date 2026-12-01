@@ -22,7 +22,7 @@
  * unit files) so a `--frozen` `serve` task never gets a chance to fail.
  */
 
-import { dirname, join, resolve } from "@std/path";
+import { dirname, join, relative, resolve, SEPARATOR } from "@std/path";
 import { buildMergedConfig } from "./merge-config.ts";
 import { parseUserYaml } from "../security/safe-yaml.ts";
 
@@ -34,16 +34,15 @@ function isRegistrySpecifier(spec: unknown): spec is string {
 }
 
 /**
- * Package-level prefix for a registry specifier — the part before the
- * version range. Lockfile keys store Deno's canonical serialization of the
- * requested range, which can differ textually from the import map's (e.g.
- * `jsr:@dune/core@^0.28` is stored as `jsr:@dune/core@0.28`) — matching is
- * done at this prefix level, not the exact string, for that reason. A
- * versionless specifier already ends at the package name.
+ * Registry and package name of a specifier, without version range or subpath:
+ * `npm:preact@^10/hooks` → `npm:preact`. Matching is done at this level, not
+ * on the exact string, because lockfile keys store Deno's canonical form of
+ * the requested range (`jsr:@dune/core@^0.28` is stored as
+ * `jsr:@dune/core@0.28`) and subpaths share their package's entry.
  */
-function pkgPrefix(spec: string): string {
-  const rangeAt = spec.lastIndexOf("@");
-  return rangeAt > spec.indexOf("@") ? spec.slice(0, rangeAt + 1) : `${spec}@`;
+function packageName(spec: string): string | null {
+  const match = /^(jsr|npm):\/?((?:@[^/]+\/)?[^@/]+)/.exec(spec);
+  return match ? `${match[1]}:${match[2]}` : null;
 }
 
 /**
@@ -59,16 +58,22 @@ function pkgPrefix(spec: string): string {
  * overrides or `config.ts` — this is a fast, best-effort startup hint, not
  * the authoritative dependency graph (`dune lockfile:check` resolves that
  * properly, subprocesses and all).
+ *
+ * The two sources are returned apart: an import-map entry may legitimately
+ * go unresolved (nothing imports it), a configured plugin or theme may not.
  */
-async function collectRegistrySpecifiers(absRoot: string): Promise<string[]> {
-  const specifiers: string[] = [];
+async function collectRegistrySpecifiers(
+  absRoot: string,
+): Promise<{ imports: string[]; configured: string[] }> {
+  const importSpecifiers: string[] = [];
+  const configured: string[] = [];
 
   try {
     const denoJson = JSON.parse(await Deno.readTextFile(join(absRoot, "deno.json")));
     const imports = denoJson?.imports;
     if (imports && typeof imports === "object") {
       for (const value of Object.values(imports)) {
-        if (isRegistrySpecifier(value)) specifiers.push(value);
+        if (isRegistrySpecifier(value)) importSpecifiers.push(value);
       }
     }
   } catch {
@@ -87,7 +92,7 @@ async function collectRegistrySpecifiers(absRoot: string): Promise<string[]> {
           const src = entry && typeof entry === "object"
             ? (entry as Record<string, unknown>).src
             : undefined;
-          if (isRegistrySpecifier(src)) specifiers.push(src);
+          if (isRegistrySpecifier(src)) configured.push(src);
         }
       }
     }
@@ -95,19 +100,39 @@ async function collectRegistrySpecifiers(absRoot: string): Promise<string[]> {
     // No/unreadable config/site.yaml — nothing to add from it.
   }
 
-  return specifiers;
+  return { imports: importSpecifiers, configured };
+}
+
+/**
+ * Package names the lockfile records as declared by this site's `deno.json`
+ * (`workspace.dependencies`, or the member's own list inside a workspace).
+ * Deno writes these from the config whether or not anything imports them.
+ */
+function declaredPackages(
+  lock: Record<string, unknown>,
+  lockfileDir: string,
+  absRoot: string,
+): Set<string> {
+  type Member = { dependencies?: string[] };
+  const workspace = lock.workspace as
+    | (Member & { members?: Record<string, Member> })
+    | undefined;
+  const memberPath = relative(lockfileDir, absRoot).replaceAll(SEPARATOR, "/");
+  const member = memberPath ? workspace?.members?.[memberPath] : workspace;
+  return new Set((member?.dependencies ?? []).map((spec) => packageName(spec) ?? spec));
 }
 
 /**
  * Fast check: does deno.lock look complete for the current site?
  *
- * Verifies that every registry (`jsr:`/`npm:`) specifier this site's startup
- * actually depends on — `deno.json`'s import map, and every plugin/theme
- * pinned in `config/site.yaml` — has a matching entry in the lockfile's
- * specifiers section. Matching is at the package level, not the exact range
- * string (see `pkgPrefix`). Whether the locked range actually satisfies the
- * import is the runtime `--frozen` check's job; this is only the friendlier
- * pre-flight hint.
+ * Every plugin/theme pinned in `config/site.yaml` must have an entry in the
+ * lockfile's specifiers section. So must every registry (`jsr:`/`npm:`) entry
+ * of `deno.json`'s import map, unless the lockfile already lists it as a
+ * declared dependency: Deno has then seen the import and nothing needed it, so
+ * `dune lockfile:sync` would not add an entry either. Matching is at the
+ * package level (see `packageName`). Whether the locked range actually
+ * satisfies the import is the runtime `--frozen` check's job; this is only the
+ * friendlier pre-flight hint.
  *
  * No subprocesses. Returns true if the lockfile looks stale, false if it
  * looks complete or if any file is unreadable (advisory — errors are
@@ -116,8 +141,8 @@ async function collectRegistrySpecifiers(absRoot: string): Promise<string[]> {
 export async function checkLockfileStaleness(root: string): Promise<boolean> {
   try {
     const absRoot = resolve(root);
-    const specifiersToCheck = await collectRegistrySpecifiers(absRoot);
-    if (specifiersToCheck.length === 0) return false;
+    const { imports, configured } = await collectRegistrySpecifiers(absRoot);
+    if (imports.length === 0 && configured.length === 0) return false;
 
     const lockfileDir = await findEffectiveLockfileDir(absRoot);
     const lockText = await Deno.readTextFile(join(lockfileDir, "deno.lock"));
@@ -125,10 +150,12 @@ export async function checkLockfileStaleness(root: string): Promise<boolean> {
     const specifiers = lock.specifiers as Record<string, string> | undefined;
     if (!specifiers) return true;
 
-    const lockKeys = Object.keys(specifiers);
-    return specifiersToCheck.some((spec) =>
-      !(spec in specifiers) && !lockKeys.some((key) => key.startsWith(pkgPrefix(spec)))
-    );
+    const locked = new Set(Object.keys(specifiers).map(packageName));
+    const declared = declaredPackages(lock, lockfileDir, absRoot);
+    const isLocked = (spec: string) => locked.has(packageName(spec));
+
+    return !configured.every(isLocked) ||
+      !imports.every((spec) => isLocked(spec) || declared.has(packageName(spec) ?? spec));
   } catch {
     return false;
   }

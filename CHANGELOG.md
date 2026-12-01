@@ -9,6 +9,12 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **No more false "deno.lock may be incomplete" at startup (#213).** `dune serve`, `dev` and `doctor` reported it on a complete lockfile: unscoped `npm:` imports such as `npm:preact@^10` never matched their lock entry, and an import nothing uses could not be cleared by `lockfile:sync`.
+
 ## [0.37.3] — 2026-11-30
 
 ### Upgrading from 0.37.2
