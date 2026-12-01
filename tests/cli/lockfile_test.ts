@@ -11,6 +11,7 @@ import {
   computeLockfileSync,
   findEffectiveLockfileDir,
   lockfileCheckCommand,
+  lockfileSyncCommand,
   mergeLockfiles,
   resolveCoreCliSpecifier,
 } from "../../src/cli/lockfile.ts";
@@ -58,7 +59,7 @@ Deno.test("mergeLockfiles: identical values produce no diff entry at all", () =>
   const resolved = { version: "5", specifiers: { "jsr:@std/path@^1": "1.0.0" } };
   const { merged, diffs } = mergeLockfiles(original, resolved, new Set());
   assertEquals(merged.specifiers, { "jsr:@std/path@^1": "1.0.0" });
-  assertEquals(diffs.specifiers, { added: [], blocked: [], upgraded: [] });
+  assertEquals(diffs.specifiers, { added: [], extended: [], blocked: [], upgraded: [] });
 });
 
 Deno.test("mergeLockfiles: an orphaned entry (only in original) is kept, not pruned", () => {
@@ -130,6 +131,85 @@ Deno.test("mergeLockfiles: empty section is omitted from the merged result", () 
   const { merged } = mergeLockfiles(original, resolved, new Set());
   assertEquals("specifiers" in merged, false);
   assertEquals("jsr" in merged, false);
+});
+
+const toml = (dependencies?: string[], integrity = "aaa") => ({
+  version: "5",
+  jsr: { "@std/toml@1.0.11": { integrity, ...(dependencies ? { dependencies } : {}) } },
+});
+
+Deno.test("mergeLockfiles: a jsr entry that only gained dependencies is extended", () => {
+  for (const before of [undefined, ["jsr:@std/a"]]) {
+    const resolved = toml(["jsr:@std/a", "npm:b"]);
+    const { merged, diffs } = mergeLockfiles(toml(before), resolved, new Set());
+    assertEquals(merged.jsr, resolved.jsr);
+    assertEquals(diffs.jsr.extended, ["@std/toml@1.0.11"]);
+    assertEquals(diffs.jsr.blocked, []);
+  }
+});
+
+Deno.test("mergeLockfiles: a jsr entry that dropped or replaced a dependency stays pinned", () => {
+  const original = toml(["jsr:@std/a", "npm:b"]);
+  for (const after of [["jsr:@std/a"], ["jsr:@std/a", "npm:b@2", "npm:c"], undefined]) {
+    const { merged, diffs } = mergeLockfiles(original, toml(after), new Set());
+    assertEquals(merged.jsr, original.jsr);
+    assertEquals(diffs.jsr.blocked, ["@std/toml@1.0.11"]);
+    assertEquals(diffs.jsr.extended, []);
+  }
+});
+
+Deno.test("mergeLockfiles: a changed integrity is blocked even if dependencies only grew", () => {
+  const original = toml(["jsr:@std/a"]);
+  const resolved = toml(["jsr:@std/a", "npm:b"], "different");
+  const { merged, diffs } = mergeLockfiles(original, resolved, new Set());
+  assertEquals(merged.jsr, original.jsr);
+  assertEquals(diffs.jsr.blocked, ["@std/toml@1.0.11"]);
+});
+
+Deno.test("mergeLockfiles: an npm entry with more dependencies is not auto-extended", () => {
+  const entry = (dependencies: string[]) => ({
+    version: "5",
+    npm: { "a@1.0.0": { integrity: "aaa", dependencies } },
+  });
+  const { diffs } = mergeLockfiles(entry([]), entry(["b"]), new Set());
+  assertEquals(diffs.npm.blocked, ["a@1.0.0"]);
+});
+
+Deno.test("mergeLockfiles: qualifying a bare dependency with its only locked version applies", () => {
+  const lock = (esbuild: string, argparse: string) => ({
+    version: "5",
+    specifiers: { [esbuild === "npm:esbuild" ? "npm:esbuild@0.25.7" : esbuild]: "0.25.7" },
+    jsr: { "@x/y@1.0.0": { integrity: "aaa", dependencies: [esbuild] } },
+    npm: {
+      "a@1.0.0": { integrity: "bbb", dependencies: [argparse] },
+      "argparse@1.0.10": { integrity: "ccc" },
+    },
+  });
+  const original = lock("npm:esbuild", "argparse");
+  const resolved = lock("npm:esbuild@0.25.7", "argparse@1.0.10");
+  const { merged, diffs } = mergeLockfiles(original, resolved, new Set());
+  assertEquals(merged.jsr, resolved.jsr);
+  assertEquals(merged.npm, resolved.npm);
+  assertEquals(diffs.jsr.extended, ["@x/y@1.0.0"]);
+  assertEquals(diffs.npm.extended, ["a@1.0.0"]);
+});
+
+Deno.test("mergeLockfiles: qualifying a bare dependency with another version is blocked", () => {
+  const lock = (dep: string, versions: string[]) => ({
+    version: "5",
+    npm: {
+      "a@1.0.0": { integrity: "aaa", dependencies: [dep] },
+      ...Object.fromEntries(versions.map((v) => [`argparse@${v}`, { integrity: v }])),
+    },
+  });
+  // The original pinned 1.0.10, and — second case — had two candidates.
+  for (const versions of [["1.0.10"], ["1.0.10", "2.0.1"]]) {
+    const original = lock("argparse", versions);
+    const resolved = lock("argparse@2.0.1", ["1.0.10", "2.0.1"]);
+    const { diffs } = mergeLockfiles(original, resolved, new Set());
+    assertEquals(diffs.npm.blocked, ["a@1.0.0"]);
+    assertEquals(diffs.npm.extended, []);
+  }
 });
 
 // ── findEffectiveLockfileDir ──────────────────────────────────────────────────
@@ -625,6 +705,80 @@ Deno.test({
       assertEquals(blocked.includes(pinnedKey), true);
       const specifiers = merged.specifiers as Record<string, string>;
       assertEquals(specifiers[pinnedKey], "9.9.9-pinned-on-disk");
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name: "computeLockfileSync: covers plugin clientEntries, completing a partial jsr entry",
+  // The starting state a running server leaves behind (dune#212): the lock
+  // pins the package, but lists only what the modules loaded so far import.
+  // The client entry imports another module of the same package, which needs
+  // one dependency more. Production startup bundles it with --frozen.
+  sanitizeResources: false,
+  sanitizeOps: false,
+  fn: async () => {
+    const root = await Deno.makeTempDir();
+    try {
+      const config = join(root, "deno.json");
+      const lock = join(root, "deno.lock");
+      const clientEntry = "jsr:@std/toml@1.0.11/parse";
+      // Dune's own import map, as in the tests above: run from a local
+      // checkout, any other map makes the merged subprocess config differ
+      // from the site's, and so the lock's workspace section with it.
+      const duneOwnDenoJson = JSON.parse(
+        await Deno.readTextFile(join(import.meta.dirname!, "..", "..", "deno.json")),
+      );
+      await Deno.writeTextFile(config, JSON.stringify({ imports: duneOwnDenoJson.imports }));
+      await Deno.mkdir(join(root, "plugins"));
+      await Deno.writeTextFile(
+        join(root, "plugins", "client.ts"),
+        `export default {
+          name: "client",
+          version: "1.0.0",
+          hooks: {},
+          clientEntries: { editor: "${clientEntry}" },
+        };`,
+      );
+      await Deno.mkdir(join(root, "config"));
+      await Deno.writeTextFile(
+        join(root, "config", "site.yaml"),
+        `title: Test Site\nplugins:\n  - src: "./plugins/client.ts"\n`,
+      );
+      const deno = async (...args: string[]) =>
+        await new Deno.Command(Deno.execPath(), { args, stdout: "null", stderr: "piped" })
+          .output();
+      const bundle = () =>
+        deno(
+          "bundle",
+          `--config=${config}`,
+          `--lock=${lock}`,
+          "--frozen",
+          "--platform",
+          "browser",
+          "--output",
+          join(root, "out.js"),
+          clientEntry,
+        );
+
+      const seeded = await deno(
+        "cache",
+        `--config=${config}`,
+        `--lock=${lock}`,
+        "jsr:@std/toml@1.0.11/stringify",
+      );
+      assertEquals(seeded.success, true, new TextDecoder().decode(seeded.stderr));
+      assertEquals((await bundle()).success, false);
+
+      const { status } = await computeLockfileSync(root, new Set());
+      assertEquals(status.consistent, true, status.inconsistencyError);
+      assertEquals(status.diffs.jsr.extended, ["@std/toml@1.0.11"]);
+
+      await lockfileSyncCommand(root);
+      const bundled = await bundle();
+      assertEquals(bundled.success, true, new TextDecoder().decode(bundled.stderr));
     } finally {
       await Deno.remove(root, { recursive: true });
     }

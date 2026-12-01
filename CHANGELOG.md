@@ -9,6 +9,12 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **`dune lockfile:sync` completes a lockfile that a running server half-wrote (#212).** A server started on a new plugin version before syncing records only the dependencies of the modules it loaded, so the plugin's browser code (`clientEntries`, e.g. the inline editor) couldn't be bundled, and `sync` refused to write because the longer dependency list looked like a changed pin. `sync` now adds the missing references to an entry whose integrity is unchanged, including rewriting a bare reference to the one version already locked, and `lockfile:check` lists them as missing. Run `dune lockfile:sync` after upgrading a plugin, then restart.
+
 ## [0.37.3] — 2026-11-30
 
 ### Upgrading from 0.37.2
