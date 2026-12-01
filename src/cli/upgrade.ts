@@ -18,6 +18,7 @@ import { parse as parseYaml } from "@std/yaml";
 import { addThemeApiImport, THEME_API_SPECIFIER, THEME_API_TARGET } from "../themes/theme-api.ts";
 import { fetchLatestVersion, isNewer } from "./upgrade-check.ts";
 import { lockfileSyncCommand } from "./lockfile.ts";
+import { loadMultisiteConfig, resolveSiteEntryRoot } from "../multisite/config.ts";
 
 const JSR_META_URL = "https://jsr.io/@dune/core/meta.json";
 
@@ -68,17 +69,38 @@ export function rewriteCoreRefs(
 /** What `dune upgrade` would write to a site's deno.json. */
 export function planDenoJsonUpgrade(
   raw: string,
-  siteYaml: string,
+  siteYaml: string | string[],
   version: string,
   force = false,
 ): { updated: string; changes: CoreRefChange[]; addedThemeApi: boolean } {
   const core = rewriteCoreRefs(raw, version, force);
-  const withThemeApi = usesTheme(siteYaml) ? addThemeApiImport(core.updated) : null;
+  const withThemeApi = [siteYaml].flat().some(usesTheme) ? addThemeApiImport(core.updated) : null;
   return {
     updated: withThemeApi ?? core.updated,
     changes: core.changes,
     addedThemeApi: withThemeApi !== null,
   };
+}
+
+/**
+ * Every site.yaml this deno.json serves: the root's own, and each site of a
+ * multisite install (they share the root's import map).
+ */
+export async function readSiteYamls(root: string): Promise<string[]> {
+  const found: string[] = [];
+  const read = async (path: string) => {
+    try {
+      found.push(await Deno.readTextFile(path));
+    } catch { /* no such site.yaml */ }
+  };
+  await read(join(root, "config", "site.yaml"));
+  try {
+    const multisite = await loadMultisiteConfig(root);
+    for (const entry of multisite?.sites ?? []) {
+      await read(join(resolveSiteEntryRoot(root, entry), "config", "site.yaml"));
+    }
+  } catch { /* an unreadable sites.yaml is for the server to report */ }
+  return found;
 }
 
 /** True when site.yaml names a theme (a headless site does not). */
@@ -174,12 +196,7 @@ export async function upgradeCommand(
     return;
   }
 
-  let siteYaml = "";
-  try {
-    siteYaml = await Deno.readTextFile(join(root, "config", "site.yaml"));
-  } catch {
-    // No site.yaml (e.g. a multisite root): nothing to say about themes
-  }
+  const siteYaml = await readSiteYamls(root);
   const { updated, changes, addedThemeApi } = planDenoJsonUpgrade(
     raw,
     siteYaml,

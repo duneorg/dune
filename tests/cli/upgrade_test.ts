@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@^1";
-import { planDenoJsonUpgrade, rewriteCoreRefs } from "../../src/cli/upgrade.ts";
+import { planDenoJsonUpgrade, readSiteYamls, rewriteCoreRefs } from "../../src/cli/upgrade.ts";
 
 // Shape of a real pre-entrypoint site (exact pins, versioned CLI in tasks).
 const LEGACY = `{
@@ -95,5 +95,47 @@ Deno.test("planDenoJsonUpgrade: leaves a site without a theme alone", () => {
     const plan = planDenoJsonUpgrade(raw, siteYaml, "0.37.9");
     assertEquals(plan.addedThemeApi, false);
     assertEquals(plan.updated, raw);
+  }
+});
+
+Deno.test("readSiteYamls: a multisite root reads each site's site.yaml", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(`${root}/config`);
+    await Deno.writeTextFile(
+      `${root}/config/sites.yaml`,
+      "sites:\n  - id: a\n    hostname: a.test\n    root: ../sites/a\n  - id: b\n    hostname: b.test\n    root: ../sites/b\n",
+    );
+    for (const [name, yaml] of [["a", "title: A\n"], ["b", "theme:\n  name: starter\n"]]) {
+      await Deno.mkdir(`${root}/sites/${name}/config`, { recursive: true });
+      await Deno.writeTextFile(`${root}/sites/${name}/config/site.yaml`, yaml);
+    }
+    // A site listed but without a site.yaml is skipped, not an error.
+    await Deno.writeTextFile(
+      `${root}/config/sites.yaml`,
+      (await Deno.readTextFile(`${root}/config/sites.yaml`)) +
+        "  - id: c\n    hostname: c.test\n    root: ../sites/c\n",
+    );
+
+    const yamls = await readSiteYamls(root);
+    assertEquals(yamls.length, 2);
+
+    const raw = `{"imports":{"@dune/core":"jsr:@dune/core@^0.37"}}`;
+    const plan = planDenoJsonUpgrade(raw, yamls, "0.37.9");
+    assertEquals(plan.addedThemeApi, true);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("readSiteYamls: a plain site reads its own, none when absent", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    assertEquals(await readSiteYamls(root), []);
+    await Deno.mkdir(`${root}/config`);
+    await Deno.writeTextFile(`${root}/config/site.yaml`, "title: X\n");
+    assertEquals(await readSiteYamls(root), ["title: X\n"]);
+  } finally {
+    await Deno.remove(root, { recursive: true });
   }
 });
