@@ -11,7 +11,8 @@
  *
  * `sync` does that same resolution work ahead of time, safely:
  *   - it never touches an already-pinned entry's resolved value, only adds
- *     entries that are genuinely missing for the current plugin/import set
+ *     what is genuinely missing for the current plugin/import set: whole
+ *     entries, or dependency references absent from a pinned entry's list
  *   - an entry that *would* resolve to something different (e.g. the
  *     registry now serves a newer version for an already-locked semver
  *     range) is left exactly as committed, unless explicitly named via
@@ -167,6 +168,11 @@ export async function checkLockfileStaleness(root: string): Promise<boolean> {
 export interface SectionDiff {
   /** Keys present only in the fresh resolve — safe, always applied. */
   added: string[];
+  /**
+   * `jsr`/`npm` keys whose only difference is a completed dependency list —
+   * safe, always applied. See `onlyCompletesDependencies`.
+   */
+  extended: string[];
   /** Keys whose value differs and were *not* in `upgradeKeys` — left as committed. */
   blocked: string[];
   /** Keys whose value differs and were explicitly allowed via `upgradeKeys`. */
@@ -182,13 +188,64 @@ export interface MergeResult {
 const MAP_SECTIONS = ["specifiers", "jsr", "npm", "remote"] as const;
 
 /**
+ * True when a dependency written bare (`esbuild`, `npm:esbuild`) and the same
+ * one written with a version (`esbuild@0.25.7`) name one pin: that version
+ * was the only one of the package in the original lockfile. Deno rewrites
+ * bare references this way once a second version enters the graph.
+ */
+function isSamePin(
+  bare: string,
+  qualified: string,
+  section: "jsr" | "npm",
+  original: Record<string, unknown>,
+): boolean {
+  if (!qualified.startsWith(`${bare}@`)) return false;
+  // `npm` entries refer to other `npm` keys; `jsr` entries to specifiers.
+  const pins = (original[section === "npm" ? "npm" : "specifiers"] ?? {}) as object;
+  const candidates = Object.keys(pins).filter((key) => key.startsWith(`${bare}@`));
+  return candidates.length === 1 && candidates[0] === qualified;
+}
+
+/**
+ * True when `resolved` is the same `jsr`/`npm` entry as `original` with a
+ * dependency list that loses nothing: every original dependency is still
+ * there, possibly now version-qualified (see `isSamePin`). Only `jsr` entries
+ * may also list *more* dependencies.
+ *
+ * Deno records a JSR package's dependencies per imported module graph, not
+ * per published version. A server that has only loaded a plugin's
+ * server-side modules therefore writes a shorter list than one that also
+ * covers the plugin's `clientEntries`. The integrity hash pins the same
+ * content either way, so completing the list changes no pin.
+ */
+function onlyCompletesDependencies(
+  section: "jsr" | "npm",
+  key: string,
+  original: Record<string, unknown>,
+  resolved: Record<string, unknown>,
+): boolean {
+  type Entry = { dependencies?: string[] };
+  const { dependencies: before = [], ...origRest } =
+    (original[section] as Record<string, Entry>)[key];
+  const { dependencies: after = [], ...resolvedRest } =
+    (resolved[section] as Record<string, Entry>)[key];
+  if (JSON.stringify(origRest) !== JSON.stringify(resolvedRest)) return false;
+  if (section === "npm" && before.length !== after.length) return false;
+  return before.every((dep) =>
+    after.includes(dep) || after.some((next) => isSamePin(dep, next, section, original))
+  );
+}
+
+/**
  * Merge a freshly-resolved lockfile into the original, additively.
  *
  * - Keys only in `resolved` (genuinely new) are added.
  * - Keys only in `original` (no longer referenced) are kept as-is — pruning
  *   orphaned entries is a separate, riskier operation and out of scope here.
  * - Keys in both with the same value are untouched.
- * - Keys in both with *different* values are reverted to `original`'s value
+ * - A `jsr`/`npm` entry whose dependency list loses nothing takes
+ *   `resolved`'s value (see `onlyCompletesDependencies`).
+ * - Keys in both with otherwise *different* values are reverted to `original`'s value
  *   unless the key is in `upgradeKeys`, in which case `resolved`'s value wins.
  * - `workspace` is taken wholesale from `resolved` — it's a direct,
  *   deterministic reflection of the project's current `deno.json` imports,
@@ -212,6 +269,7 @@ export function mergeLockfiles(
     const resolvedSection = (resolved[section] as Record<string, unknown> | undefined) ?? {};
     const mergedSection: Record<string, unknown> = {};
     const added: string[] = [];
+    const extended: string[] = [];
     const blocked: string[] = [];
     const upgraded: string[] = [];
 
@@ -232,6 +290,12 @@ export function mergeLockfiles(
         } else if (upgradeKeys.has(key)) {
           mergedSection[key] = resolvedSection[key];
           upgraded.push(key);
+        } else if (
+          (section === "jsr" || section === "npm") &&
+          onlyCompletesDependencies(section, key, original!, resolved)
+        ) {
+          mergedSection[key] = resolvedSection[key];
+          extended.push(key);
         } else {
           mergedSection[key] = origSection[key];
           blocked.push(key);
@@ -244,7 +308,12 @@ export function mergeLockfiles(
     } else {
       delete merged[section];
     }
-    diffs[section] = { added: added.sort(), blocked: blocked.sort(), upgraded: upgraded.sort() };
+    diffs[section] = {
+      added: added.sort(),
+      extended: extended.sort(),
+      blocked: blocked.sort(),
+      upgraded: upgraded.sort(),
+    };
   }
 
   if (resolved.workspace !== undefined) {
@@ -613,10 +682,11 @@ function printSectionEntries(
   diffs: Record<string, SectionDiff>,
   field: keyof SectionDiff,
   marker: string,
+  note = "",
 ) {
   for (const [section, diff] of Object.entries(diffs)) {
     for (const key of diff[field]) {
-      console.log(`    ${marker} [${section}] ${key}`);
+      console.log(`    ${marker} [${section}] ${key}${note}`);
     }
   }
 }
@@ -651,9 +721,9 @@ export async function lockfileCheckCommand(
 ): Promise<void> {
   const { status } = await computeLockfileSync(root, new Set());
 
-  const added = countAll(status.diffs, "added");
+  const missing = countAll(status.diffs, "added") + countAll(status.diffs, "extended");
   const blocked = countAll(status.diffs, "blocked");
-  const ok = added === 0 && status.consistent;
+  const ok = missing === 0 && status.consistent;
 
   if (opts.json) {
     console.log(
@@ -669,21 +739,22 @@ export async function lockfileCheckCommand(
     return;
   }
 
-  if (added > 0) {
+  if (missing > 0) {
     console.log(
-      `${status.lockfilePath} is missing ${added} entr${
-        added === 1 ? "y" : "ies"
+      `${status.lockfilePath} is missing ${missing} entr${
+        missing === 1 ? "y" : "ies"
       } needed by the current plugin/dependency set:`,
     );
     printSectionEntries(status.diffs, "added", "+");
+    printSectionEntries(status.diffs, "extended", "+", " (incomplete dependency list)");
   } else {
     console.log(`${status.lockfilePath} has every entry the current plugin/dependency set needs.`);
   }
 
   if (!status.consistent) {
     console.log(`\n${explainInconsistency(status.diffs, status.inconsistencyError)}`);
-  } else if (added > 0) {
-    console.log(`\n  Run "dune lockfile:sync" to add ${added === 1 ? "it" : "them"}.`);
+  } else if (missing > 0) {
+    console.log(`\n  Run "dune lockfile:sync" to add ${missing === 1 ? "it" : "them"}.`);
   } else if (blocked > 0) {
     console.log(
       `\n  (${blocked} already-pinned entr${
@@ -737,6 +808,7 @@ export async function lockfileSyncCommand(
   await Deno.writeTextFile(status.lockfilePath, JSON.stringify(merged, null, 2) + "\n");
 
   const added = countAll(status.diffs, "added");
+  const extended = countAll(status.diffs, "extended");
   const upgraded = countAll(status.diffs, "upgraded");
   const blocked = countAll(status.diffs, "blocked");
 
@@ -747,9 +819,12 @@ export async function lockfileSyncCommand(
 
   console.log(`${status.lockfilePath}:`);
   console.log(
-    `  +${added} added, ~${upgraded} upgraded, ${blocked} left unchanged (already pinned)`,
+    `  +${
+      added + extended
+    } added, ~${upgraded} upgraded, ${blocked} left unchanged (already pinned)`,
   );
   printSectionEntries(status.diffs, "added", "+");
+  printSectionEntries(status.diffs, "extended", "+", " (completed dependency list)");
   printSectionEntries(status.diffs, "upgraded", "~");
 
   if (blocked > 0) {

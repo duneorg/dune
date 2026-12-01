@@ -46,8 +46,8 @@ Commands:
   lockfile:check      Exit non-zero if deno.lock is missing entries the current
                       plugins/imports need (read-only, safe pre-restart gate)
   lockfile:sync       Add missing deno.lock entries without touching already-
-                      pinned ones; use --upgrade <specifier> to intentionally
-                      bump a specific pin
+                      pinned ones; run after upgrading a plugin or core, before
+                      restarting. --upgrade <specifier> bumps a specific pin
 
   config:show         Show merged config with source annotations
   config:validate     Validate all config files
