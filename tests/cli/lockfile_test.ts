@@ -568,6 +568,135 @@ Deno.test("checkLockfileStaleness: a non-@dune/core deno.json import with no loc
   }
 });
 
+async function staleness(files: {
+  imports?: Record<string, string>;
+  siteYaml?: string;
+  lock: Record<string, unknown>;
+}): Promise<boolean> {
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(
+      join(root, "deno.json"),
+      JSON.stringify({ imports: files.imports ?? {} }),
+    );
+    if (files.siteYaml) {
+      await Deno.mkdir(join(root, "config"));
+      await Deno.writeTextFile(join(root, "config", "site.yaml"), files.siteYaml);
+    }
+    await Deno.writeTextFile(join(root, "deno.lock"), JSON.stringify(files.lock));
+    return await checkLockfileStaleness(root);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+Deno.test("checkLockfileStaleness: unscoped npm ranges and subpaths match their lock key (#213)", async () => {
+  assertEquals(
+    await staleness({
+      imports: {
+        "preact": "npm:preact@^10",
+        "preact/hooks": "npm:preact@^10/hooks",
+        "postgres": "npm:postgres@^3.4",
+        "yaml": "jsr:/@std/yaml@^1",
+        "hex": "jsr:@std/encoding@^1/hex",
+        "marked": "npm:marked",
+      },
+      lock: {
+        version: "5",
+        specifiers: {
+          "npm:preact@10": "10.29.8",
+          "npm:postgres@^3.4.0": "3.4.9",
+          "jsr:@std/yaml@1": "1.3.0",
+          "jsr:@std/encoding@1": "1.0.11",
+          "npm:marked@15": "15.0.12",
+        },
+      },
+    }),
+    false,
+  );
+});
+
+Deno.test("checkLockfileStaleness: a package sharing a name prefix doesn't satisfy an import", async () => {
+  assertEquals(
+    await staleness({
+      imports: { "preact": "npm:preact@^10" },
+      lock: { version: "5", specifiers: { "npm:preact-render-to-string@6": "6.8.2" } },
+    }),
+    true,
+  );
+});
+
+Deno.test("checkLockfileStaleness: false for an import the lockfile declares but nothing resolved (#213)", async () => {
+  assertEquals(
+    await staleness({
+      imports: { "left-pad": "npm:left-pad@^1" },
+      lock: {
+        version: "5",
+        specifiers: {},
+        workspace: { dependencies: ["npm:left-pad@1"] },
+      },
+    }),
+    false,
+  );
+});
+
+Deno.test("checkLockfileStaleness: true for an import the lockfile has not seen", async () => {
+  assertEquals(
+    await staleness({
+      imports: { "left-pad": "npm:left-pad@^1" },
+      lock: {
+        version: "5",
+        specifiers: {},
+        workspace: { dependencies: ["npm:preact@10"] },
+      },
+    }),
+    true,
+  );
+});
+
+Deno.test("checkLockfileStaleness: a configured plugin needs a specifiers entry even if declared (#21)", async () => {
+  assertEquals(
+    await staleness({
+      imports: { "seo": "jsr:@dune/plugin-seo@^1.2" },
+      siteYaml: "plugins:\n  - src: jsr:@dune/plugin-seo@^1.2\n",
+      lock: {
+        version: "5",
+        specifiers: {},
+        workspace: { dependencies: ["jsr:@dune/plugin-seo@^1.2"] },
+      },
+    }),
+    true,
+  );
+});
+
+Deno.test("checkLockfileStaleness: inside a workspace only the site's own declared imports count", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(join(root, "deno.json"), JSON.stringify({ workspace: ["./site"] }));
+    await Deno.mkdir(join(root, "site"));
+    await Deno.writeTextFile(
+      join(root, "site", "deno.json"),
+      JSON.stringify({ imports: { "left-pad": "npm:left-pad@^1" } }),
+    );
+    const writeLock = (member: string) =>
+      Deno.writeTextFile(
+        join(root, "deno.lock"),
+        JSON.stringify({
+          version: "5",
+          specifiers: {},
+          workspace: { members: { [member]: { dependencies: ["npm:left-pad@1"] } } },
+        }),
+      );
+
+    await writeLock("site");
+    assertEquals(await checkLockfileStaleness(join(root, "site")), false);
+    await writeLock("other");
+    assertEquals(await checkLockfileStaleness(join(root, "site")), true);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 // ── computeLockfileSync (integration: real subprocess + real fs) ────────────
 
 Deno.test({

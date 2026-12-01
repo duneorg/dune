@@ -14,6 +14,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 ### Fixed
 
 - **`dune lockfile:sync` completes a lockfile that a running server half-wrote (#212).** A server started on a new plugin version before syncing records only the dependencies of the modules it loaded, so the plugin's browser code (`clientEntries`, e.g. the inline editor) couldn't be bundled, and `sync` refused to write because the longer dependency list looked like a changed pin. `sync` now adds the missing references to an entry whose integrity is unchanged, including rewriting a bare reference to the one version already locked, and `lockfile:check` lists them as missing. Run `dune lockfile:sync` after upgrading a plugin, then restart.
+- **No more false "deno.lock may be incomplete" at startup (#213).** `dune serve`, `dev` and `doctor` reported it on a complete lockfile: unscoped `npm:` imports such as `npm:preact@^10` never matched their lock entry, and an import nothing uses could not be cleared by `lockfile:sync`.
 
 ## [0.37.3] — 2026-11-30
 
