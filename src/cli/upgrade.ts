@@ -5,7 +5,8 @@
  * the target version: the `@dune/core` import, its subpath entries (e.g.
  * `@dune/core/ui/editable`) and the CLI specifier in legacy `tasks`. Each
  * reference keeps its own style (exact `0.35.1`, caret `^0.35.1`, or a partial
- * `0.35`), so a site that pins exactly stays pinned exactly. Then it syncs the
+ * `0.35`), so a site that pins exactly stays pinned exactly. A site with a theme
+ * also gets the `@dune/theme-api` import if it lacks one. Then it syncs the
  * lockfile. Deno fetches the new version on the next startup.
  *
  * Usage:
@@ -13,6 +14,8 @@
  */
 
 import { dirname, fromFileUrl, join, resolve } from "@std/path";
+import { parse as parseYaml } from "@std/yaml";
+import { addThemeApiImport, THEME_API_SPECIFIER, THEME_API_TARGET } from "../themes/theme-api.ts";
 import { fetchLatestVersion, isNewer } from "./upgrade-check.ts";
 import { lockfileSyncCommand } from "./lockfile.ts";
 
@@ -60,6 +63,32 @@ export function rewriteCoreRefs(
     },
   );
   return { updated, changes };
+}
+
+/** What `dune upgrade` would write to a site's deno.json. */
+export function planDenoJsonUpgrade(
+  raw: string,
+  siteYaml: string,
+  version: string,
+  force = false,
+): { updated: string; changes: CoreRefChange[]; addedThemeApi: boolean } {
+  const core = rewriteCoreRefs(raw, version, force);
+  const withThemeApi = usesTheme(siteYaml) ? addThemeApiImport(core.updated) : null;
+  return {
+    updated: withThemeApi ?? core.updated,
+    changes: core.changes,
+    addedThemeApi: withThemeApi !== null,
+  };
+}
+
+/** True when site.yaml names a theme (a headless site does not). */
+function usesTheme(siteYaml: string): boolean {
+  try {
+    const site = parseYaml(siteYaml) as { theme?: unknown; themes?: unknown } | null;
+    return Boolean(site?.theme || site?.themes);
+  } catch {
+    return false;
+  }
 }
 
 export async function upgradeCommand(
@@ -145,9 +174,20 @@ export async function upgradeCommand(
     return;
   }
 
-  const { updated, changes } = rewriteCoreRefs(raw, target, _options.version !== undefined);
+  let siteYaml = "";
+  try {
+    siteYaml = await Deno.readTextFile(join(root, "config", "site.yaml"));
+  } catch {
+    // No site.yaml (e.g. a multisite root): nothing to say about themes
+  }
+  const { updated, changes, addedThemeApi } = planDenoJsonUpgrade(
+    raw,
+    siteYaml,
+    target,
+    _options.version !== undefined,
+  );
 
-  if (changes.length === 0) {
+  if (changes.length === 0 && !addedThemeApi) {
     console.log(`  ✅ Already up to date — @dune/core ${target}`);
     return;
   }
@@ -164,12 +204,19 @@ export async function upgradeCommand(
     // Cache file absent — no problem
   }
 
-  console.log(
-    `  ✅ @dune/core updated to ${target} (${changes.length} reference${
-      changes.length === 1 ? "" : "s"
-    }):`,
-  );
-  for (const c of changes) console.log(`       ${c.from} → ${c.to}`);
+  if (changes.length > 0) {
+    console.log(
+      `  ✅ @dune/core updated to ${target} (${changes.length} reference${
+        changes.length === 1 ? "" : "s"
+      }):`,
+    );
+    for (const c of changes) console.log(`       ${c.from} → ${c.to}`);
+  } else {
+    console.log(`  ✅ @dune/core already at ${target}`);
+  }
+  if (addedThemeApi) {
+    console.log(`  ✅ Added import: "${THEME_API_SPECIFIER}": "${THEME_API_TARGET}" (for themes)`);
+  }
 
   // The CLI specifier in tasks (jsr:@dune/core@X/cli) is a separate re-exec path
   // that bypasses the import map; the entrypoint pattern has a single pin.

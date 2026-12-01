@@ -13,6 +13,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Fixed
 
+- **Themes loaded from files find `@dune/theme-api` (#220).** A theme unpacked into `themes/` or used from a local path resolves its imports through the site's `deno.json`, and new sites did not map the package, so templates importing its helpers failed to load. `dune new` now writes the entry, `dune upgrade` (on a site with a theme) and `dune theme:install` with a local path add it when missing, and the load warning, now also given for layouts, says which line to add. `dune upgrade` run by an older core does not add it.
 - **`dune lockfile:sync` completes a lockfile that a running server half-wrote (#212).** A server started on a new plugin version before syncing records only the dependencies of the modules it loaded, so the plugin's browser code (`clientEntries`, e.g. the inline editor) couldn't be bundled, and `sync` refused to write because the longer dependency list looked like a changed pin. `sync` now adds the missing references to an entry whose integrity is unchanged, including rewriting a bare reference to the one version already locked, and `lockfile:check` lists them as missing. Run `dune lockfile:sync` after upgrading a plugin, then restart.
 - **No more false "deno.lock may be incomplete" at startup (#213).** `dune serve`, `dev` and `doctor` reported it on a complete lockfile: unscoped `npm:` imports such as `npm:preact@^10` never matched their lock entry, and an import nothing uses could not be cleared by `lockfile:sync`.
 

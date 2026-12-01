@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@^1";
-import { rewriteCoreRefs } from "../../src/cli/upgrade.ts";
+import { planDenoJsonUpgrade, rewriteCoreRefs } from "../../src/cli/upgrade.ts";
 
 // Shape of a real pre-entrypoint site (exact pins, versioned CLI in tasks).
 const LEGACY = `{
@@ -70,4 +70,30 @@ Deno.test("rewriteCoreRefs: leaves up-to-date and newer references alone unless 
 Deno.test("rewriteCoreRefs: no core reference means no changes", () => {
   const raw = `{"imports":{"@std/path":"jsr:@std/path@^1"}}`;
   assertEquals(rewriteCoreRefs(raw, "0.35.0").changes, []);
+});
+
+Deno.test("planDenoJsonUpgrade: adds @dune/theme-api to a themed site, even with core up to date", () => {
+  const raw = `{
+  "imports": {
+    "@dune/core": "jsr:@dune/core@^0.37"
+  }
+}
+`;
+  const plan = planDenoJsonUpgrade(raw, "theme:\n  name: starter\n", "0.37.9");
+  assertEquals(plan.changes, []);
+  assertEquals(plan.addedThemeApi, true);
+  assertEquals(JSON.parse(plan.updated).imports["@dune/theme-api"], "jsr:@dune/theme-api@^1");
+
+  const again = planDenoJsonUpgrade(plan.updated, "theme:\n  name: starter\n", "0.37.9");
+  assertEquals(again.addedThemeApi, false);
+  assertEquals(again.updated, plan.updated);
+});
+
+Deno.test("planDenoJsonUpgrade: leaves a site without a theme alone", () => {
+  const raw = `{"imports":{"@dune/core":"jsr:@dune/core@^0.37"}}`;
+  for (const siteYaml of ["", "title: Headless\n", ": not yaml ["]) {
+    const plan = planDenoJsonUpgrade(raw, siteYaml, "0.37.9");
+    assertEquals(plan.addedThemeApi, false);
+    assertEquals(plan.updated, raw);
+  }
 });
