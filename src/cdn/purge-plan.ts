@@ -32,10 +32,18 @@ export function changedBodies(previous: PageIndex[], current: PageIndex[]): Page
 }
 
 /**
+ * Whether the page stands for its folder (`default.md`, a page folder's own
+ * template file), as opposed to a flat file that sits next to others in it. A
+ * flat file's parent is its folder; a folder page's parent is the folder above.
+ */
+const isFolderPage = (page: PageIndex): boolean =>
+  dirname(page.sourcePath) === "." || page.parentPath !== dirname(page.sourcePath);
+
+/**
  * The addresses that show the text of `changed` pages: the pages themselves, the
- * pages above them in the folder tree (which include their modules and list
- * their children), and the home page. A translation of the same page is not
- * among them.
+ * pages that stand for the folders above them (which include their modules and
+ * list their children), and the home page. Neither a translation of the same page
+ * nor the flat files next to it are among them.
  */
 export function pathsShowingBodies(
   changed: PageIndex[],
@@ -47,11 +55,12 @@ export function pathsShowingBodies(
   const where = changed.map((p) => ({ page: p, dir: dirname(p.sourcePath) }));
   const shows = (page: PageIndex): boolean => {
     if (page.route.toLowerCase().replace(/(.)\/$/, "$1") === homeRoute) return true;
+    if (where.some((c) => c.page === page)) return true;
+    if (!isFolderPage(page)) return false;
     const dir = dirname(page.sourcePath);
     return where.some((c) =>
-      c.page === page ||
-      // A folder above it, or the page of the same folder and language (a flat file
-      // sits next to the page that lists it).
+      // A folder above it, or the page of its own folder in the same language (a flat file
+      // is listed by the page of the folder it sits in).
       dir === "." || c.dir.startsWith(dir + "/") ||
       (dir === c.dir && page.language === c.page.language)
     );

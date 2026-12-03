@@ -85,7 +85,7 @@ Check these before upgrading an existing site.
 
 ### Added
 
-- **`cdn.purge: changed` purges only what shows an edited text (#222).** After a rebuild, Dune purges every public address by default (`all`, unchanged), which is one provider call per 30 pages. With `changed`, a rebuild that only changed the text of existing pages purges those pages, the pages above them in the folder tree and the home page; any other change (a page added, removed or moved, or new frontmatter) still purges everything. A page elsewhere that lists or embeds that text, such as a "latest posts" block in a layout, stays cached until its own cache lifetime ends.
+- **`cdn.purge: changed` purges only what shows an edited text (#222).** After a rebuild, Dune purges every public address by default (`all`, unchanged), which is one provider call per 30 pages. With `changed`, a rebuild that only changed the text of existing pages purges those pages, the pages that stand for the folders above them and the home page (not the flat files beside them); any other change (a page added, removed or moved, or new frontmatter) still purges everything. A page elsewhere that lists or embeds that text, such as a "latest posts" block in a layout, stays cached until its own cache lifetime ends.
 
 - **More media types next to content (#185).** `doc docx xls xlsx ppt pptx odt ods odp rtf txt epub ics vcf m4a flac mov vtt srt` are now served like images and PDFs. `system.content.extra_media_types` lists further extensions, served as downloads (`application/octet-stream`); page sources, YAML, code, configuration and key files cannot be added. Check your content folders: a file of one of these types next to a page, a `notes.txt` for instance, is now reachable at the page's address.
 

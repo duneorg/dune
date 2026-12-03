@@ -2,10 +2,20 @@ import { assertEquals } from "@std/assert";
 import { changedBodies, pathsShowingBodies } from "../../src/cdn/purge-plan.ts";
 import type { PageIndex } from "../../src/content/types.ts";
 
+/** What the index records as the parent: the folder above a folder page, the folder of a flat file. */
+const parentOf = (sourcePath: string): string | null => {
+  const parts = sourcePath.split("/");
+  const flat = parts.length >= 2 && !/^(default|index)(\.[a-z]{2})?\.md$/.test(parts.at(-1)!) &&
+    !/^\d+\./.test(parts.at(-2)!);
+  const up = parts.slice(0, flat ? -1 : -2).join("/");
+  return up || null;
+};
+
 const page = (sourcePath: string, route: string, extra: Partial<PageIndex> = {}): PageIndex =>
   ({
     sourcePath,
     route,
+    parentPath: parentOf(sourcePath),
     language: "en",
     published: true,
     routable: true,
@@ -83,5 +93,26 @@ Deno.test("pathsShowingBodies: a flat file is shown by its folder's page, a tran
       defaultLanguage: "en",
     })].sort(),
     ["/", "/de", "/de/", "/de/blog", "/de/home", "/home"].sort(),
+  );
+});
+
+Deno.test("pathsShowingBodies: flat files next to the edited one are not purged", () => {
+  const flat = (dir: string, n: number) => page(`${dir}/article-${n}.md`, `/${dir}/article-${n}`);
+  const pages = [
+    page("01.home/default.md", "/home"),
+    page("articles/default.md", "/articles"),
+    ...Array.from({ length: 50 }, (_, n) => flat("articles", n)),
+    page("articles/sub/default.md", "/articles/sub"),
+    ...Array.from({ length: 50 }, (_, n) => flat("articles/sub", n)),
+  ];
+  const paths = (changed: PageIndex) =>
+    [...pathsShowingBodies([changed], pages, { homeSlug: "home" })].sort();
+  // A flat file: itself, the page of its folder, home. No sibling.
+  assertEquals(paths(pages[5]), ["/", "/articles", "/articles/article-3", "/home"]);
+  // A flat file one folder down: also the page of the folder above, still no flat files.
+  const nested = pages.find((p) => p.route === "/articles/sub/article-7")!;
+  assertEquals(
+    paths(nested),
+    ["/", "/articles", "/articles/sub", "/articles/sub/article-7", "/home"],
   );
 });

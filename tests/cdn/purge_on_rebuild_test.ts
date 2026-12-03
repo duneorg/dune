@@ -318,6 +318,23 @@ Deno.test("cdn purge changed: multilingual addresses of an edited page", opts, a
   );
 });
 
+Deno.test(
+  "cdn purge changed: editing one flat file leaves the flat files next to it alone",
+  opts,
+  async () => {
+    const flats = Array.from({ length: 20 }, (_, n) => `articles/article-${n}.md`);
+    await withSite(
+      ["01.home/default.md", "articles/default.md", ...flats],
+      { purge: "changed" },
+      async ({ rebuild, write }) => {
+        await new Promise((r) => setTimeout(r, 20));
+        await write("articles/article-3.md", "", "Edited");
+        assertEquals(await rebuild(), ["/", "/articles/", "/articles/article-3", "/home/"]);
+      },
+    );
+  },
+);
+
 // ─── base_url ────────────────────────────────────────────────────────────────
 
 async function bootLogs(cdnYaml: string): Promise<string> {
