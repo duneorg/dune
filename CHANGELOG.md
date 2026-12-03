@@ -11,6 +11,10 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ## [Unreleased]
 
+### Added
+
+- **Search engines can be updated instead of rebuilt (#226).** After a content change the search refresh compares the page index and the plugin-injected records with what the engines last got, and calls `update()` with only what differs on an engine that has it (`SearchEngine.update`, `@dune/plugin-api` 2.1.0). The built-in engine does; the Meilisearch and Orama engines follow in their own releases. An engine without `update()`, one that is failing, or one whose `update()` throws gets a full rebuild as before, and a refresh with nothing changed does nothing. Core now pins `@dune/plugin-api` 2.1.0.
+
 ### Changed
 
 - **The search index refreshes after a pause in content changes, not after every one (#222).** A refresh re-reads every page and ran alongside the next save's rebuild, which roughly doubled its time on a large site. It now waits `system.search.refresh_delay_ms` (default 1000) after the last change, and at most five times that during continuous editing, so search results can lag a save by about a second. Set it to `0` for the old behaviour.

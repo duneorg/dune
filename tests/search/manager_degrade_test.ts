@@ -227,3 +227,108 @@ Deno.test("close: stops retrying", async () => {
   await tick(60);
   assertEquals(meili.calls.build, calls);
 });
+
+// ── update(): an engine that is in step gets only the change ────────────────
+
+Deno.test("rebuild with changes: ready engines that can update get the change, others a full rebuild", async () => {
+  const calls: string[] = [];
+  const changes = {
+    pages: [],
+    upsert: [],
+    remove: [],
+    injected: { all: [], upsert: [], remove: [] },
+  };
+  const manager = createSearchManager(stubEngine({
+    update: () => (calls.push("builtin:update"), Promise.resolve()),
+    rebuild: () => (calls.push("builtin:rebuild"), Promise.resolve()),
+  }));
+  manager.register(
+    "plain",
+    stubEngine({ rebuild: () => (calls.push("plain:rebuild"), Promise.resolve()) }),
+  );
+  manager.register(
+    "second",
+    stubEngine({
+      update: () => (calls.push("second:update"), Promise.resolve()),
+      rebuild: () => (calls.push("second:rebuild"), Promise.resolve()),
+    }),
+  );
+  await manager.build();
+  // Registered after the build: it has no index for a change to apply to.
+  manager.register(
+    "late",
+    stubEngine({
+      update: () => (calls.push("late:update"), Promise.resolve()),
+      rebuild: () => (calls.push("late:rebuild"), Promise.resolve()),
+    }),
+  );
+  calls.length = 0;
+  await manager.rebuild([], [], changes);
+  assertEquals(calls.sort(), [
+    "builtin:update",
+    "late:rebuild",
+    "plain:rebuild",
+    "second:update",
+  ]);
+
+  calls.length = 0;
+  await manager.rebuild([], []); // no changes given: the old behaviour
+  assertEquals(calls.sort(), [
+    "builtin:rebuild",
+    "late:rebuild",
+    "plain:rebuild",
+    "second:rebuild",
+  ]);
+  manager.close();
+});
+
+Deno.test("update() that throws marks the engine failed, and its retry is a full rebuild of the latest pages", async () => {
+  const changes = {
+    pages: [],
+    upsert: [],
+    remove: [],
+    injected: { all: [], upsert: [], remove: [] },
+  };
+  const rebuilt: PageIndex[][] = [];
+  const manager = createSearchManager(stubEngine(), { retry: { baseMs: 10, maxMs: 20 } });
+  manager.register(
+    "meili",
+    stubEngine({
+      update: () => Promise.reject(new TypeError("fetch failed")),
+      rebuild: (pages) => (rebuilt.push(pages), Promise.resolve()),
+    }),
+  );
+  await manager.build();
+  const latest = [{ route: "/latest" }] as unknown as PageIndex[];
+
+  await manager.rebuild(latest, [], changes);
+  assertEquals(manager.status().find((s) => s.name === "meili")?.state, "failed");
+
+  await until(() => rebuilt.length > 0);
+  assertEquals(rebuilt[0], latest);
+  await until(() => manager.status().find((s) => s.name === "meili")?.state === "ready");
+  manager.close();
+});
+
+Deno.test("a failed engine is rebuilt in full, not updated", async () => {
+  const changes = {
+    pages: [],
+    upsert: [],
+    remove: [],
+    injected: { all: [], upsert: [], remove: [] },
+  };
+  const calls: string[] = [];
+  const manager = createSearchManager(stubEngine(), { retry: { baseMs: 60_000 } });
+  manager.register(
+    "meili",
+    stubEngine({
+      build: () => Promise.reject(new TypeError("fetch failed")),
+      update: () => (calls.push("update"), Promise.resolve()),
+      rebuild: () => (calls.push("rebuild"), Promise.resolve()),
+    }),
+  );
+  await manager.build();
+  await manager.rebuild([], [], changes);
+  assertEquals(calls, ["rebuild"]);
+  manager.close();
+});

@@ -119,6 +119,29 @@ export interface SearchOptions {
 /** Value → count map returned by {@link SearchEngine.facetCounts}. */
 export type FacetCounts = Record<string, number>;
 
+/**
+ * What changed since a search engine last indexed, for {@link SearchEngine.update}.
+ * Core compares the page index and the plugin-injected records with those it last
+ * handed the engine, so only what differs is listed.
+ */
+export interface SearchChanges {
+  /** The whole current page index (what `rebuild()` would receive). */
+  pages: PageIndex[];
+  /** Pages added, or whose index entry (including its file's modification time) changed. */
+  upsert: PageIndex[];
+  /** Pages that no longer exist. */
+  remove: PageIndex[];
+  /** The plugin-injected records, as `rebuild()` would receive them. */
+  injected: {
+    /** Every current record. */
+    all: InjectedSearchRecord[];
+    /** Records added, or whose content changed. */
+    upsert: InjectedSearchRecord[];
+    /** Records that no longer exist. */
+    remove: InjectedSearchRecord[];
+  };
+}
+
 /** Full-text search engine over the Dune content index. Obtain via {@link createSearchEngine}. */
 export interface SearchEngine {
   /** Build the search index (call after content index is ready) */
@@ -151,6 +174,19 @@ export interface SearchEngine {
    * that copied it takes them from here.
    */
   rebuild(pages: PageIndex[], injectedRecords?: InjectedSearchRecord[]): Promise<void>;
+  /**
+   * Apply a content change to the index without rebuilding it. Optional: the
+   * search manager calls it, instead of `rebuild()`, on an engine that has
+   * indexed before and whose last operation succeeded. An engine without it, or
+   * one that is failing, gets a full `rebuild()`; so does one whose `update()`
+   * throws, on the manager's usual retry.
+   *
+   * `upsert` includes pages that stopped being published: drop them from the
+   * index (a page counts only while `published` and routable). Do not remove a
+   * document that a page in `changes.pages` still needs, such as one that shares
+   * its route.
+   */
+  update?(changes: SearchChanges): Promise<void>;
   /**
    * Return autocomplete suggestions for a given prefix string.
    *
@@ -657,49 +693,92 @@ export function createSearchEngine(
     return page.date ? new Date(page.date).getTime() : 0;
   }
 
+  /** Remove a document and its terms from the index. */
+  function unindex(sourcePath: string): void {
+    const doc = documents.get(sourcePath);
+    if (!doc) return;
+    documents.delete(sourcePath);
+    for (const term of new Set([...tokenize(doc.text), ...tokenize(doc.titleText)])) {
+      const paths = invertedIndex.get(term);
+      if (!paths) continue;
+      paths.delete(sourcePath);
+      if (paths.size === 0) invertedIndex.delete(term);
+    }
+  }
+
+  /** Index a content page (nothing for an unpublished or unroutable one). */
+  async function indexPage(page: PageIndex): Promise<void> {
+    if (!page.published) return;
+    if (!page.routable) return;
+
+    const {
+      titleText,
+      summaryText,
+      bodyText,
+      customFieldTexts,
+      rawBodyText,
+      frontmatter,
+    } = await extractTextFields(page);
+
+    // Full combined text for inverted index
+    const textParts = [
+      titleText,
+      page.template,
+      summaryText,
+      bodyText,
+      ...Object.values(customFieldTexts),
+    ];
+    for (const values of Object.values(page.taxonomy)) {
+      textParts.push(...values.map((v) => v.toLowerCase()));
+    }
+    const text = textParts.join(" ");
+
+    indexDocument({
+      sourcePath: page.sourcePath,
+      text,
+      titleText,
+      summaryText,
+      bodyText,
+      customFieldTexts,
+      rawText: rawBodyText,
+      page,
+      frontmatter,
+    });
+  }
+
+  /** Index a plugin-injected record. */
+  function indexInjected(rec: InjectedSearchRecord): void {
+    const page = injectedRecordToPageIndex(rec);
+    const titleText = rec.title.toLowerCase();
+    const bodyText = rec.body.toLowerCase();
+    const customFieldTexts: Record<string, string> = {};
+    const textParts: string[] = [titleText, bodyText];
+
+    for (const [k, v] of Object.entries(rec.fields ?? {})) {
+      const lowered = v.toLowerCase();
+      textParts.push(lowered);
+      customFieldTexts[k] = lowered;
+    }
+
+    indexDocument({
+      sourcePath: page.sourcePath,
+      text: textParts.join(" "),
+      titleText,
+      summaryText: "",
+      bodyText,
+      customFieldTexts,
+      rawText: rec.body,
+      page,
+      frontmatter: rec.fields ?? {},
+    });
+  }
+
   return {
     async build(): Promise<void> {
       invertedIndex.clear();
       documents.clear();
 
-      for (const page of pages) {
-        if (!page.published) continue;
-        if (!page.routable) continue;
-
-        const {
-          titleText,
-          summaryText,
-          bodyText,
-          customFieldTexts,
-          rawBodyText,
-          frontmatter,
-        } = await extractTextFields(page);
-
-        // Full combined text for inverted index
-        const textParts = [
-          titleText,
-          page.template,
-          summaryText,
-          bodyText,
-          ...Object.values(customFieldTexts),
-        ];
-        for (const values of Object.values(page.taxonomy)) {
-          textParts.push(...values.map((v) => v.toLowerCase()));
-        }
-        const text = textParts.join(" ");
-
-        indexDocument({
-          sourcePath: page.sourcePath,
-          text,
-          titleText,
-          summaryText,
-          bodyText,
-          customFieldTexts,
-          rawText: rawBodyText,
-          page,
-          frontmatter,
-        });
-      }
+      for (const page of pages) await indexPage(page);
 
       // Index flex records
       for (const rec of flexRecords) {
@@ -745,31 +824,7 @@ export function createSearchEngine(
       }
 
       // Index plugin-injected records (e.g. extracted PDF text)
-      for (const rec of injectedRecords) {
-        const page = injectedRecordToPageIndex(rec);
-        const titleText = rec.title.toLowerCase();
-        const bodyText = rec.body.toLowerCase();
-        const customFieldTexts: Record<string, string> = {};
-        const textParts: string[] = [titleText, bodyText];
-
-        for (const [k, v] of Object.entries(rec.fields ?? {})) {
-          const lowered = v.toLowerCase();
-          textParts.push(lowered);
-          customFieldTexts[k] = lowered;
-        }
-
-        indexDocument({
-          sourcePath: page.sourcePath,
-          text: textParts.join(" "),
-          titleText,
-          summaryText: "",
-          bodyText,
-          customFieldTexts,
-          rawText: rec.body,
-          page,
-          frontmatter: rec.fields ?? {},
-        });
-      }
+      for (const rec of injectedRecords) indexInjected(rec);
     },
 
     search(
@@ -812,6 +867,21 @@ export function createSearchEngine(
         injectedRecords.push(...records);
       }
       await this.build();
+    },
+
+    async update(changes: SearchChanges): Promise<void> {
+      pages = changes.pages;
+      for (const page of changes.remove) unindex(page.sourcePath);
+      for (const page of changes.upsert) {
+        unindex(page.sourcePath);
+        await indexPage(page);
+      }
+      // Records are keyed by route; the shared `injectedRecords` array already holds the new ones.
+      for (const rec of changes.injected.remove) unindex(`injected:${rec.route}`);
+      for (const rec of changes.injected.upsert) {
+        unindex(`injected:${rec.route}`);
+        indexInjected(rec);
+      }
     },
 
     suggest(prefix: string, limit: number = 10): Promise<string[]> {

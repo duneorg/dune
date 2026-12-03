@@ -68,7 +68,7 @@ import denoJson from "../../deno.json" with { type: "json" };
  * Removal in 1.0.
  * @since 0.3.0
  */
-export const PLUGIN_API_VERSION = "2.0";
+export const PLUGIN_API_VERSION = "2.1";
 
 /**
  * The version of this loaded `@dune/core` module instance.
