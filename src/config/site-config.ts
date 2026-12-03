@@ -188,6 +188,17 @@ export interface SiteConfig {
     /** CDN provider to use for cache invalidation. */
     provider?: "cloudflare" | "fastly" | "bunny" | "custom";
     /**
+     * Which addresses to purge after a rebuild. `all` (default) purges every
+     * public address, which is a lot of provider calls on a large site.
+     * `changed` purges only what shows a page whose text changed (the page,
+     * the pages above it in its folder tree, the home page) when nothing else
+     * did; any other change (a page added, removed or moved, new frontmatter)
+     * still purges everything. A page elsewhere that lists or embeds that
+     * text, such as a "latest posts" block in a layout, stays cached until its
+     * own cache lifetime ends.
+     */
+    purge?: "all" | "changed";
+    /**
      * Base URL of the site as seen by the CDN.
      * Used to build absolute purge URLs from site-relative routes.
      * @example "https://example.com"

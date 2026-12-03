@@ -55,6 +55,7 @@ import type { SectionRegistry } from "../sections/registry.ts";
 import { createCdnProvider } from "../cdn/providers/mod.ts";
 import { CdnManager } from "../cdn/manager.ts";
 import { publicPaths } from "../cdn/purge-paths.ts";
+import { changedBodies, pathsShowingBodies } from "../cdn/purge-plan.ts";
 import { detectHomeSlug } from "../content/index-builder.ts";
 import { type ContentApi, createContentApi } from "../content/api.ts";
 import { resolve, toFileUrl } from "@std/path";
@@ -797,15 +798,47 @@ export async function bootstrap(
     // Addresses the CDN may hold from before the next rebuild: a deleted, moved
     // or unpublished page is only known from the index being replaced.
     let cachedPaths = currentPaths();
+    // `cdn.purge: changed`: a rebuild that only changed the text of existing pages
+    // purges just the addresses showing them. Anything else purges everything.
+    const purgeChangedOnly = config.site.cdn?.purge === "changed";
+    let previousPages = engine.pages;
+    let pendingPaths = new Set<string>();
+    let fullPurgePending = false;
     hooks.on("onRebuild", async () => {
+      const previous = previousPages;
+      previousPages = engine.pages;
+      let full = true;
+      let paths: string[] = [];
       try {
         // Engine pages are already updated by the time onRebuild fires.
-        const current = currentPaths();
-        const paths = [...new Set([...cachedPaths, ...current])];
-        // Kept until the purge succeeds, so a failed one is retried next time.
-        cachedPaths = new Set(paths);
+        const bodies = purgeChangedOnly && !fullPurgePending
+          ? changedBodies(previous, engine.pages)
+          : null;
+        if (bodies) {
+          full = false;
+          paths = [
+            ...new Set([
+              ...pendingPaths,
+              ...pathsShowingBodies(bodies, engine.pages, {
+                homeSlug: config.site.home ?? detectHomeSlug(engine.pages),
+                supportedLanguages: config.system.languages?.supported,
+                defaultLanguage: config.system.languages?.default,
+                includeDefaultInUrl: config.system.languages?.include_default_in_url,
+              }),
+            ]),
+          ];
+          // Kept until the purge succeeds, so a failed one is retried next time.
+          pendingPaths = new Set(paths);
+        } else {
+          const current = currentPaths();
+          paths = [...new Set([...cachedPaths, ...current])];
+          cachedPaths = new Set(paths);
+          fullPurgePending = true;
+        }
         await cdnManager.purgeRoutes(paths);
-        cachedPaths = current;
+        if (full) cachedPaths = currentPaths();
+        fullPurgePending = false;
+        pendingPaths = new Set();
         if (config.system.debug) {
           logger.debug("cdn.purge.completed", {
             routes: paths.length,
