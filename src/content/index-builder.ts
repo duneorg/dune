@@ -344,8 +344,7 @@ export async function updateIndex(
     //     2-second window may not be detected as changed. A file modified
     //     since `reindexNewerThan` is read again for that reason.
     //   • Virtual filesystems / network shares: mtime may be 0 (see fs.ts
-    //     stat() for rationale), in which case both values are 0 and the
-    //     file is treated as unchanged until a hash-aware comparison is added.
+    //     stat() for rationale, "unknown"). Such a file is always read again.
     let stat: StorageStat;
     try {
       stat = await storage.stat(entry.path);
@@ -357,9 +356,10 @@ export async function updateIndex(
     const existingPage = existing.get(relativePath);
 
     // A page with a publish window is time-dependent, so its entry can't be
-    // reused on mtime alone.
+    // reused on mtime alone. An mtime of 0 means "unknown" (the memory adapter, file
+    // systems that keep none): two zeros are no evidence that the file is unchanged.
     if (
-      existingPage && existingPage.mtime === stat.mtime &&
+      existingPage && stat.mtime !== 0 && existingPage.mtime === stat.mtime &&
       !(options.reindexNewerThan !== undefined && stat.mtime >= options.reindexNewerThan) &&
       existingPage.publishAt === undefined && existingPage.unpublishAt === undefined
     ) {

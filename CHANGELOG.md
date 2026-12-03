@@ -13,7 +13,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Changed
 
-- **A rebuild reads only the content files that changed (#222).** `engine.rebuild()` (after an inline or admin save, a webhook, a watched change) used to read and parse every page; it now reuses the entry of every file whose modification time is unchanged, which roughly halves a rebuild on a large site (about 490 ms to 280 ms for 4500 pages). Everything is read again when the theme's templates, the languages, the facet fields or the blueprints changed, and a file modified within two seconds of the previous build is read again too. `system.content.incremental_index: false` goes back to reading every file each time.
+- **A rebuild reads only the content files that changed (#222).** `engine.rebuild()` (after an inline or admin save, a webhook, a watched change) used to read and parse every page; it now reuses the entry of every file whose modification time is unchanged, which roughly halves a rebuild on a large site (about 490 ms to 280 ms for 4500 pages). Everything is read again when the theme's templates, the languages, the facet fields or the blueprints changed, and a file modified within two seconds of the previous build is read again too. A storage that reports no modification time (the memory adapter, some file systems) is always read in full. `system.content.incremental_index: false` goes back to reading every file each time.
 
 ### Fixed
 

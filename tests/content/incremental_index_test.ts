@@ -13,7 +13,7 @@ import {
 } from "../../src/content/index-builder.ts";
 import { FormatRegistry } from "../../src/content/formats/registry.ts";
 import { MarkdownHandler } from "../../src/content/formats/markdown.ts";
-import { createStorage } from "../../src/storage/mod.ts";
+import { createStorage, MemoryStorageAdapter } from "../../src/storage/mod.ts";
 
 const md = (fm: string, body = "Text") => `---\n${fm}---\n\n${body}\n`;
 
@@ -181,5 +181,51 @@ Deno.test("an unreadable file is reported, not fatal, in an update as in a build
     });
     assertEquals(result.pages.length, 0);
     assertEquals(result.errors.length, 1);
+  });
+});
+
+Deno.test("a storage that reports no modification time is read in full every time", async () => {
+  const storage = new MemoryStorageAdapter();
+  const put = (path: string, fm: string) => storage.write(path, new TextEncoder().encode(md(fm)));
+  await put("content/01.home/default.md", "title: One\n");
+  const first = await buildIndex({ ...options("/unused"), storage });
+  assertEquals(first.pages[0].mtime, 0);
+
+  await put("content/01.home/default.md", "title: Two\n");
+  const next = await updateIndex(first.pages, first.taxonomyMap, {
+    ...options("/unused"),
+    storage,
+  });
+  assertEquals(next.pages[0].title, "Two", "an mtime of 0 is not 'unchanged'");
+  assertEquals(next.reindexed, 1);
+});
+
+Deno.test("site.home and the default roles apply to reused entries too", async () => {
+  await withSite(async (root) => {
+    const write = async (path: string, fm: string) => {
+      const file = join(root, "content", path);
+      await Deno.mkdir(dirname(file), { recursive: true });
+      await Deno.writeTextFile(file, md(fm));
+    };
+    await write("01.home/default.md", "title: Home\n");
+    await write("02.start/default.md", "title: Start\n");
+    await write("03.docs/default.md", "title: Docs\n");
+    await write("03.docs/01.guide/default.md", "title: Guide\nroles: public\n");
+    const first = await buildIndex(options(root));
+
+    // The options that are applied to every entry, not part of what an entry is built from.
+    for (
+      const extra of [
+        { defaultRoles: ["member"] },
+        { defaultRoles: ["member"], loginPath: "/docs" },
+        { siteHome: "start" },
+      ]
+    ) {
+      const full = await buildIndex(options(root, extra));
+      const next = await updateIndex(first.pages, first.taxonomyMap, options(root, extra));
+      assertEquals(next.pages, full.pages, JSON.stringify(extra));
+      assertEquals(next.homeSlug, full.homeSlug, JSON.stringify(extra));
+      assertEquals(next.reindexed, 0, "and nothing was read again");
+    }
   });
 });
