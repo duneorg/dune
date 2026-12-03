@@ -535,6 +535,43 @@ export async function bootstrap(
       });
     }
   };
+  const startSearchRefresh = (): void => {
+    if (searchRefresh) {
+      searchRefreshAgain = true;
+      return;
+    }
+    searchRefresh = (async () => {
+      do {
+        searchRefreshAgain = false;
+        await refreshSearch();
+      } while (searchRefreshAgain);
+    })().finally(() => {
+      searchRefresh = null;
+    });
+  };
+  // Wait for a pause in the changes first: a refresh competes with the next rebuild for
+  // the process, and an editor saving on every pause in typing would otherwise start one
+  // after each save. Every change restarts the wait, but a refresh is never put off for
+  // longer than five times it, so search keeps up with a long editing session.
+  const searchRefreshDelayMs = config.system.search?.refresh_delay_ms ?? 1000;
+  let searchRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let searchRefreshWaitingSince = 0;
+  const scheduleSearchRefresh = (): void => {
+    if (searchRefreshDelayMs <= 0) return startSearchRefresh();
+    const now = Date.now();
+    if (searchRefreshTimer === undefined) searchRefreshWaitingSince = now;
+    else clearTimeout(searchRefreshTimer);
+    const wait = Math.min(
+      searchRefreshDelayMs,
+      searchRefreshWaitingSince + 5 * searchRefreshDelayMs - now,
+    );
+    searchRefreshTimer = setTimeout(() => {
+      searchRefreshTimer = undefined;
+      startSearchRefresh();
+    }, Math.max(0, wait));
+    // A pending refresh never keeps the process alive.
+    Deno.unrefTimer(searchRefreshTimer as unknown as number);
+  };
   // An engine listener, not a hook handler: a plugin's throwing onRebuild handler must not
   // stop these indexes from following the page index.
   engine.onRebuilt(() => {
@@ -552,19 +589,7 @@ export async function bootstrap(
         reason: err instanceof Error ? err.message : String(err),
       });
     }
-    if (!buildSearch) return;
-    if (searchRefresh) {
-      searchRefreshAgain = true;
-      return;
-    }
-    searchRefresh = (async () => {
-      do {
-        searchRefreshAgain = false;
-        await refreshSearch();
-      } while (searchRefreshAgain);
-    })().finally(() => {
-      searchRefresh = null;
-    });
+    if (buildSearch) scheduleSearchRefresh();
   });
 
   // 9. Image processing pipeline

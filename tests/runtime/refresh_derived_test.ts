@@ -18,6 +18,8 @@ async function withSite(
   plugins: DunePlugin[],
   buildSearch: boolean,
   fn: (ctx: Awaited<ReturnType<typeof bootstrap>>, root: string) => Promise<void>,
+  /** `search.refresh_delay_ms`; 0 (refresh at once) unless a test is about the delay. */
+  refreshDelayMs = 0,
 ) {
   const root = await Deno.makeTempDir({ prefix: "dune_test_refresh_derived_" });
   try {
@@ -25,6 +27,10 @@ async function withSite(
     await Deno.writeTextFile(
       join(root, "config", "site.yaml"),
       "title: T\nurl: http://localhost\ntaxonomies:\n  - tag\n",
+    );
+    await Deno.writeTextFile(
+      join(root, "config", "system.yaml"),
+      `search:\n  refresh_delay_ms: ${refreshDelayMs}\n`,
     );
     await Deno.mkdir(join(root, "content", "01.home"), { recursive: true });
     await Deno.writeTextFile(
@@ -259,5 +265,69 @@ Deno.test(
       assertEquals(ctx.engine.pages.length, 2);
       ctx.search.close();
     });
+  },
+);
+
+Deno.test(
+  "search refresh waits for a pause: a burst of saves is one refresh, after the last one",
+  opts,
+  async () => {
+    let collected = 0;
+    const counter: DunePlugin = {
+      name: "counter",
+      version: "1.0.0",
+      hooks: {
+        onSearchRecordsCollect: () => {
+          collected++;
+        },
+      } as DunePlugin["hooks"],
+    };
+    await withSite([counter], true, async (ctx, root) => {
+      const boot = collected;
+      // Ten saves 40 ms apart, each followed by a rebuild, as an editor would do.
+      for (let i = 0; i < 10; i++) {
+        await addPage(root, `p${i}`, `zebrafish${i}`);
+        await ctx.engine.rebuild();
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      assertEquals(collected - boot, 0, "nothing refreshes while the saves keep coming");
+      await eventually(
+        () => Promise.resolve(collected - boot === 1),
+        "one refresh after the pause",
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      assertEquals(collected - boot, 1, "and only one");
+      assertEquals((await ctx.search.search("zebrafish9")).length, 1);
+      ctx.search.close();
+    }, 200);
+  },
+);
+
+Deno.test(
+  "search refresh is never put off for more than five delays by a steady stream of saves",
+  opts,
+  async () => {
+    let collected = 0;
+    const counter: DunePlugin = {
+      name: "counter",
+      version: "1.0.0",
+      hooks: {
+        onSearchRecordsCollect: () => {
+          collected++;
+        },
+      } as DunePlugin["hooks"],
+    };
+    await withSite([counter], true, async (ctx, root) => {
+      const boot = collected;
+      // Saves every 60 ms never leave a 100 ms pause; the refresh is due after 500 ms.
+      const until = Date.now() + 900;
+      for (let i = 0; Date.now() < until; i++) {
+        await addPage(root, `p${i}`, "x");
+        await ctx.engine.rebuild();
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      assertEquals(collected - boot >= 1, true, "a refresh ran during the stream of saves");
+      ctx.search.close();
+    }, 100);
   },
 );
