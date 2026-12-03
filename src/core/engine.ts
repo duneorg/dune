@@ -408,6 +408,8 @@ export async function createDuneEngine(
   // In dev mode, rapid file changes can trigger multiple rebuild() calls;
   // we serialize them by chaining onto the in-flight rebuild promise.
   let rebuildChain: Promise<void> = Promise.resolve();
+  // The rebuild waiting its turn on rebuildChain, if any; later callers share it.
+  let queuedRebuild: Promise<void> | null = null;
   const rebuiltListeners: Array<() => void | Promise<void>> = [];
 
   /**
@@ -612,7 +614,13 @@ export async function createDuneEngine(
    * rejected, or every later rebuild would be skipped until a restart.
    */
   function rebuild(): Promise<void> {
-    const run = rebuildChain.then(async () => {
+    // A rebuild that is queued but has not started yet will read everything written before
+    // it starts, so a caller arriving now can share it. A burst of saves (the inline editor
+    // saves after every pause in typing) then costs at most one rebuild running plus one
+    // waiting, however many requests come in.
+    if (queuedRebuild) return queuedRebuild;
+    const run: Promise<void> = rebuildChain.then(async () => {
+      queuedRebuild = null; // started: a later call must run again to see later writes
       await tracer.startActiveSpan("engine.rebuild", { pageCount: pages.length }, async (span) => {
         pageCache.clear();
         themes.clearCache();
@@ -666,6 +674,7 @@ export async function createDuneEngine(
         await fireLifecycleHook("onRebuild", {});
       });
     });
+    queuedRebuild = run;
     rebuildChain = run.catch(() => {});
     return run;
   }

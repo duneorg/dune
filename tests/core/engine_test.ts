@@ -486,6 +486,63 @@ Deno.test("rebuild(): concurrent calls serialize safely", async () => {
   assertEquals(engine.pages.length, 2, "index should remain intact after concurrent rebuilds");
 });
 
+Deno.test("rebuild(): requests that arrive while one is waiting share it", async () => {
+  const files = [contentFile("01.home", "Home")];
+  const fm = new Map([["content/01.home/default.md", { title: "Home" }]]);
+
+  const engine = await createDuneEngine({
+    storage: makeStorage(files),
+    config: makeConfig(),
+    formats: makeFormats(fm),
+  });
+  await engine.init();
+
+  let runs = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let started!: () => void;
+  const running = new Promise<void>((resolve) => (started = resolve));
+  engine.onRebuilt(async () => {
+    runs++;
+    if (runs === 1) {
+      started();
+      await gate; // hold the first rebuild open while the others ask
+    }
+  });
+
+  const first = engine.rebuild();
+  await running;
+  // The first is running, so these cannot share it (a write may have come after it
+  // read the content), but they can share one that runs after it.
+  const rest = [engine.rebuild(), engine.rebuild(), engine.rebuild()];
+  release();
+  await Promise.all([first, ...rest]);
+  assertEquals(runs, 2, "one running plus one shared by the three that waited");
+
+  // Nothing is left queued: the next call runs on its own.
+  await engine.rebuild();
+  assertEquals(runs, 3);
+});
+
+Deno.test("rebuild(): a burst before anything has started runs once", async () => {
+  const files = [contentFile("01.home", "Home")];
+  const fm = new Map([["content/01.home/default.md", { title: "Home" }]]);
+
+  const engine = await createDuneEngine({
+    storage: makeStorage(files),
+    config: makeConfig(),
+    formats: makeFormats(fm),
+  });
+  await engine.init();
+
+  let runs = 0;
+  engine.onRebuilt(() => {
+    runs++;
+  });
+  await Promise.all([engine.rebuild(), engine.rebuild(), engine.rebuild(), engine.rebuild()]);
+  assertEquals(runs, 1);
+});
+
 Deno.test("engine.site: is a shortcut to config.site", async () => {
   const config = makeConfig();
   const files = [contentFile("01.home", "Home")];

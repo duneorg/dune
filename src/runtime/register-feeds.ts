@@ -13,8 +13,33 @@ export interface FeedRouteOptions {
 }
 
 /**
+ * A value built on first use and kept until `invalidate()`. A build that fails
+ * is not kept, so the next request tries again.
+ */
+function cachedUntilRebuild<T>(build: () => Promise<T>) {
+  let value: Promise<T> | null = null;
+  return {
+    get(): Promise<T> {
+      if (!value) {
+        const attempt = build();
+        value = attempt;
+        attempt.catch(() => {
+          if (value === attempt) value = null;
+        });
+      }
+      return value;
+    },
+    invalidate(): void {
+      value = null;
+    },
+  };
+}
+
+/**
  * Pre-build and register sitemap, RSS/Atom feeds, staged preview, and dev SSE live-reload.
- * In production, feeds are pre-compressed at startup. In dev, generated on demand.
+ * In production, they are built at startup and kept until the next
+ * `engine.rebuild()`; the first request after it builds them again. In dev,
+ * generated on every request.
  */
 export async function registerFeeds(
   // deno-lint-ignore no-explicit-any
@@ -60,11 +85,7 @@ export async function registerFeeds(
   }
 
   // ── Production pre-builds ────────────────────────────────────────────────────
-  let sitemapGzip: ArrayBuffer | null = null;
-  let rssFeed = "";
-  let atomFeed = "";
-
-  if (!dev) {
+  async function buildSitemapGzip(): Promise<ArrayBuffer> {
     const siteUrl = engine.site.url || `http://localhost:${port}`;
     const homeSlug = config.site.home ?? detectHomeSlug(engine.pages);
     const sitemapXml = generateSitemap(engine.pages, {
@@ -77,28 +98,44 @@ export async function registerFeeds(
       changefreqOverrides: config.site.sitemap?.changefreq,
     });
     const sitemapBytes = new TextEncoder().encode(sitemapXml);
-    sitemapGzip = await new Response(
+    return await new Response(
       new Blob([sitemapBytes]).stream().pipeThrough(new CompressionStream("gzip")),
     ).arrayBuffer();
+  }
 
-    if (feedEnabled) {
-      const siteBase = engine.site.url?.replace(/\/$/, "") || `http://localhost:${port}`;
-      const feedAuthor = engine.site.author
-        ? { name: engine.site.author.name, email: engine.site.author.email }
-        : undefined;
-      const items = await buildFeedItems();
-      const baseFeedOpts: FeedOptions = {
-        title: engine.site.title,
-        description: engine.site.description || "",
-        siteUrl: siteBase,
-        feedUrl: `${siteBase}/feed.xml`,
-        items,
-        language: config.system.languages?.default ?? "en",
-        author: feedAuthor,
-      };
-      rssFeed = generateRss(baseFeedOpts);
-      atomFeed = generateAtom({ ...baseFeedOpts, feedUrl: `${siteBase}/atom.xml` });
-    }
+  async function buildFeeds(): Promise<{ rss: string; atom: string }> {
+    const siteBase = engine.site.url?.replace(/\/$/, "") || `http://localhost:${port}`;
+    const feedAuthor = engine.site.author
+      ? { name: engine.site.author.name, email: engine.site.author.email }
+      : undefined;
+    const items = await buildFeedItems();
+    const baseFeedOpts: FeedOptions = {
+      title: engine.site.title,
+      description: engine.site.description || "",
+      siteUrl: siteBase,
+      feedUrl: `${siteBase}/feed.xml`,
+      items,
+      language: config.system.languages?.default ?? "en",
+      author: feedAuthor,
+    };
+    return {
+      rss: generateRss(baseFeedOpts),
+      atom: generateAtom({ ...baseFeedOpts, feedUrl: `${siteBase}/atom.xml` }),
+    };
+  }
+
+  const sitemap = cachedUntilRebuild(buildSitemapGzip);
+  const feeds = cachedUntilRebuild(buildFeeds);
+
+  if (!dev) {
+    // An engine listener, not an onRebuild hook handler: a plugin's throwing
+    // handler must not leave these stale.
+    engine.onRebuilt(() => {
+      sitemap.invalidate();
+      feeds.invalidate();
+    });
+    await sitemap.get();
+    if (feedEnabled) await feeds.get();
   }
 
   // ── Dev SSE live-reload ──────────────────────────────────────────────────────
@@ -119,7 +156,8 @@ export async function registerFeeds(
   // ── Route registration ───────────────────────────────────────────────────────
 
   app.get("/sitemap.xml", async (_fc) => {
-    if (!dev && sitemapGzip) {
+    if (!dev) {
+      const sitemapGzip = await sitemap.get();
       return new Response(sitemapGzip, {
         headers: {
           "Content-Type": "application/xml; charset=utf-8",
@@ -156,10 +194,10 @@ export async function registerFeeds(
 
   if (feedEnabled) {
     app.get("/feed.xml", async (fc) => {
-      if (!dev && rssFeed) {
+      if (!dev) {
         return await maybeCompress(
           fc.req,
-          new Response(rssFeed, {
+          new Response((await feeds.get()).rss, {
             headers: {
               "Content-Type": "application/rss+xml; charset=utf-8",
               "Cache-Control": "public, max-age=3600, must-revalidate",
@@ -189,10 +227,10 @@ export async function registerFeeds(
     });
 
     app.get("/atom.xml", async (fc) => {
-      if (!dev && atomFeed) {
+      if (!dev) {
         return await maybeCompress(
           fc.req,
-          new Response(atomFeed, {
+          new Response((await feeds.get()).atom, {
             headers: {
               "Content-Type": "application/atom+xml; charset=utf-8",
               "Cache-Control": "public, max-age=3600, must-revalidate",
