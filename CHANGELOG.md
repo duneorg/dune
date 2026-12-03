@@ -11,6 +11,10 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ## [Unreleased]
 
+### Changed
+
+- **A rebuild reads only the content files that changed (#222).** `engine.rebuild()` (after an inline or admin save, a webhook, a watched change) used to read and parse every page; it now reuses the entry of every file whose modification time is unchanged, which roughly halves a rebuild on a large site (about 490 ms to 280 ms for 4500 pages). Everything is read again when the theme's templates, the languages, the facet fields or the blueprints changed, and a file modified within two seconds of the previous build is read again too. `system.content.incremental_index: false` goes back to reading every file each time.
+
 ### Fixed
 
 - **A page saved by inline editing is served with its new content under `dune serve` (#217).** The editor wrote the file, but the engine kept the page it had already loaded until something else rebuilt, so a reload showed the old text. Core now rebuilds the index after a successful write through `/api/inline-edit/*`, before it answers; an editing plugin does not need to.
