@@ -24,6 +24,7 @@ import { isWebSocketUpgrade, USER_HEADER } from "../auth/types.ts";
 import { isAdminPath, withSecurityHeaders } from "../cli/serve-utils.ts";
 import { adminPrefixOf } from "../plugin-api/capabilities.ts";
 import { trackRequest } from "./watchdog.ts";
+import { logger } from "../core/logger.ts";
 import { duneRoutes } from "../routing/routes.ts";
 import { buildPluginClientBundles } from "../cli/client-bundles.ts";
 import { createApiHandler } from "../api/handlers.ts";
@@ -494,11 +495,25 @@ export async function createDuneApp(
     }
     const originDenied = assertInlineEditSameOrigin(fc.req);
     if (originDenied) return originDenied;
-    return await inlineEdit.handleRequest(fc.req, {
+    const method = fc.req.method;
+    const response = await inlineEdit.handleRequest(fc.req, {
       editor: resolved.editor,
       path: new URL(fc.req.url).pathname.slice("/api/inline-edit/".length),
       pageFrontmatter,
     });
+    // A successful write changed a page. Rebuild before answering, so a reload
+    // right after the save shows it (the engine caches loaded pages until then).
+    if (response.ok && method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+      try {
+        await engine.rebuild();
+      } catch (err) {
+        // The edit is saved; failing the request would tell the editor otherwise.
+        logger.warn("inline_edit.rebuild_failed", {
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return response;
   });
 
   // 7. Core content API (admin API handled by fsRoutes in plugin).

@@ -11,7 +11,9 @@
  *
  * The wire protocol spoken over the WebSocket, the HTTP routes below
  * `/api/inline-edit/` and any client-side editor UI are entirely the providing
- * plugin's concern; core treats them as opaque.
+ * plugin's concern; core treats them as opaque. After a successful (2xx) POST,
+ * PUT, PATCH or DELETE it rebuilds the content index before sending the
+ * response, so the provider does not need to.
  */
 
 // ── Presence ──────────────────────────────────────────────────────────────────
