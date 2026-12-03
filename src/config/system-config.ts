@@ -24,6 +24,14 @@ export interface SystemConfig {
      */
     allow_tsx_format?: string[];
     /**
+     * Whether a rebuild reads only the content files that changed since the
+     * last one (by modification time), instead of every file. A rebuild that
+     * follows a change of theme templates, languages, facet fields or blueprints
+     * always reads everything. Turn it off to read everything on every rebuild.
+     * Default: true.
+     */
+    incremental_index?: boolean;
+    /**
      * Roles permitted to create or edit `.mdx` pages. MDX expressions and
      * imports run on the server, so treat this like `allow_tsx_format`.
      * Default: `["admin"]`. Set to `[]` to disable MDX editing.

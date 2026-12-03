@@ -19,8 +19,8 @@ import type { StorageAdapter } from "../storage/types.ts";
 import type { DuneConfig, SiteConfig } from "../config/types.ts";
 import type { Page, PageIndex } from "../content/types.ts";
 import type { FormatRegistry } from "../content/formats/registry.ts";
-import { buildIndex } from "../content/index-builder.ts";
-import type { IndexError } from "../content/index-builder.ts";
+import { buildIndex, updateIndex } from "../content/index-builder.ts";
+import type { IndexBuilderOptions, IndexError } from "../content/index-builder.ts";
 import { createContentStorage, resolveContentDirPath } from "../content/content-root.ts";
 import { resolveMediaFile } from "../content/media-files.ts";
 import { getMimeType, loadPage as loadPageFromIndex } from "../content/page-loader.ts";
@@ -448,6 +448,49 @@ export async function createDuneEngine(
   }
 
   /**
+   * What the index of the current pages was built with, and when. A rebuild may
+   * update that index incrementally only while the inputs that shape an entry are
+   * unchanged; otherwise every file is read again.
+   */
+  let lastIndex: { inputs: string; startedAt: number } | null = null;
+  // A file saved within this long of a build is read again by the next one.
+  const INDEX_RACY_WINDOW_MS = 2000;
+
+  /** Index the content: only the files that changed when `incremental` and possible. */
+  async function runIndex(incremental: boolean): Promise<Awaited<ReturnType<typeof buildIndex>>> {
+    const options: IndexBuilderOptions = {
+      storage: contentStorage,
+      contentDir,
+      formats,
+      siteHome: config.site.home,
+      supportedLanguages: config.system.languages?.supported,
+      defaultLanguage: config.system.languages?.default,
+      blueprints,
+      facetFields: config.system.search?.facets?.map((f) => f.field),
+      templateNames: await discoverThemeTemplateNames(),
+      defaultRoles: config.site.auth?.default_roles,
+      loginPath: config.site.auth?.login_path,
+    };
+    const inputs = JSON.stringify([
+      options.supportedLanguages,
+      options.defaultLanguage,
+      options.facetFields,
+      [...(options.templateNames ?? [])].sort(),
+      options.blueprints ?? null,
+    ]);
+    const startedAt = Date.now();
+    const result = incremental && lastIndex?.inputs === inputs
+      ? await updateIndex(pages, taxonomyMap, {
+        ...options,
+        existingErrors: indexErrors,
+        reindexNewerThan: lastIndex.startedAt - INDEX_RACY_WINDOW_MS,
+      })
+      : await buildIndex(options);
+    lastIndex = { inputs, startedAt };
+    return result;
+  }
+
+  /**
    * Initialize: build index, set up router & theme loader.
    */
   async function init(): Promise<void> {
@@ -465,19 +508,7 @@ export async function createDuneEngine(
     }
 
     // Build content index
-    const result = await buildIndex({
-      storage: contentStorage,
-      contentDir,
-      formats,
-      siteHome: config.site.home,
-      supportedLanguages: config.system.languages?.supported,
-      defaultLanguage: config.system.languages?.default,
-      blueprints,
-      facetFields: config.system.search?.facets?.map((f) => f.field),
-      templateNames: await discoverThemeTemplateNames(),
-      defaultRoles: config.site.auth?.default_roles,
-      loginPath: config.site.auth?.login_path,
-    });
+    const result = await runIndex(false);
     pages = result.pages;
     taxonomyMap = result.taxonomyMap;
     indexErrors = result.errors;
@@ -630,19 +661,7 @@ export async function createDuneEngine(
           blueprints = await loadBlueprints(storage, blueprintsDir);
         }
 
-        const result = await buildIndex({
-          storage: contentStorage,
-          contentDir,
-          formats,
-          siteHome: config.site.home,
-          supportedLanguages: config.system.languages?.supported,
-          defaultLanguage: config.system.languages?.default,
-          blueprints,
-          facetFields: config.system.search?.facets?.map((f) => f.field),
-          templateNames: await discoverThemeTemplateNames(),
-          defaultRoles: config.site.auth?.default_roles,
-          loginPath: config.site.auth?.login_path,
-        });
+        const result = await runIndex(config.system.content.incremental_index !== false);
         pages = result.pages;
         taxonomyMap = result.taxonomyMap;
         indexErrors = result.errors;
@@ -652,7 +671,11 @@ export async function createDuneEngine(
         span.setAttribute("pageCount", pages.length);
 
         if (config.system.debug) {
-          logger.debug("index.rebuilt", { indexed: result.indexed, durationMs: result.duration });
+          logger.debug("index.rebuilt", {
+            indexed: result.indexed,
+            durationMs: result.duration,
+            ...(result.reindexed !== undefined ? { reindexed: result.reindexed } : {}),
+          });
         }
 
         // onRebuild handlers read engine.pages and engine.taxonomyMap (metrics, CDN purge, the

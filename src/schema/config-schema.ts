@@ -236,6 +236,12 @@ export const CONFIG_SCHEMA = {
               default: "content",
               description: "Content directory path",
             },
+            incremental_index: {
+              type: "boolean",
+              default: true,
+              description:
+                "A rebuild reads only the content files that changed since the last one. Turn off to read every file on every rebuild.",
+            },
             allow_mdx_format: {
               type: "array",
               items: { type: "string" },

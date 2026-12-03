@@ -13,6 +13,8 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ### Changed
 
+- **A rebuild reads only the content files that changed (#222).** `engine.rebuild()` (after an inline or admin save, a webhook, a watched change) used to read and parse every page; it now reuses the entry of every file whose modification time is unchanged, which roughly halves a rebuild on a large site (about 490 ms to 280 ms for 4500 pages). Everything is read again when the theme's templates, the languages, the facet fields or the blueprints changed, and a file modified within two seconds of the previous build is read again too. A storage that reports no modification time (the memory adapter, some file systems) is always read in full. `system.content.incremental_index: false` goes back to reading every file each time.
+
 - **The search index refreshes after a pause in content changes, not after every one (#222).** A refresh re-reads every page and ran alongside the next save's rebuild, which roughly doubled its time on a large site. It now waits `system.search.refresh_delay_ms` (default 1000) after the last change, and at most five times that during continuous editing, so search results can lag a save by about a second. Set it to `0` for the old behaviour.
 
 ### Fixed

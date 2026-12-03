@@ -15,7 +15,7 @@
 import { dirname } from "@std/path";
 import { isWithinPublishWindow, parseScheduleDate } from "./schedule.ts";
 import { ContentError } from "../core/errors.ts";
-import type { StorageAdapter, StorageEntry } from "../storage/types.ts";
+import type { StorageAdapter, StorageEntry, StorageStat } from "../storage/types.ts";
 import type { ContentFormat, PageFrontmatter, PageIndex } from "./types.ts";
 import type { FormatRegistry } from "./formats/registry.ts";
 import type { BlueprintMap } from "../blueprints/types.ts";
@@ -94,6 +94,19 @@ export interface IndexBuilderOptions {
    * they are sent to in order to sign in); its own `roles:` still applies.
    */
   loginPath?: string;
+  /**
+   * {@link updateIndex} only: the errors the previous index reported. Those of
+   * a file that is reused unchanged are kept, since its frontmatter is not read
+   * again.
+   */
+  existingErrors?: IndexError[];
+  /**
+   * {@link updateIndex} only: a file modified at or after this time (epoch ms)
+   * is read again even when its modification time equals the indexed one. A
+   * file saved twice within the clock's resolution would otherwise keep its
+   * first version; pass the previous build's start minus a couple of seconds.
+   */
+  reindexNewerThan?: number;
 }
 
 /** Return type of {@link buildIndex} — the page index, taxonomy map, and build statistics. */
@@ -112,6 +125,8 @@ export interface BuildResult {
   duration: number;
   /** Detected or configured home page slug (e.g., "home", "efficiency") */
   homeSlug: string;
+  /** {@link updateIndex} only: how many files were read again. */
+  reindexed?: number;
 }
 
 /** Non-fatal error encountered while indexing a content file. */
@@ -258,7 +273,12 @@ export async function buildIndex(
 
 /**
  * Incrementally update the index with changed files.
- * Compares mtime to detect changes.
+ *
+ * Compares each file's modification time with the indexed one and reads only
+ * those that differ. The result is what {@link buildIndex} gives for the same
+ * files, provided the options that shape an entry (languages, template names,
+ * facet fields, blueprints) are the ones the existing pages were built with;
+ * with other options, use `buildIndex`.
  */
 export async function updateIndex(
   existingPages: PageIndex[],
@@ -321,21 +341,33 @@ export async function updateIndex(
     // Check if file has changed.
     // Note: mtime comparison has known precision limits —
     //   • FAT32/HFS+: 2-second resolution, so two saves within the same
-    //     2-second window may not be detected as changed.
+    //     2-second window may not be detected as changed. A file modified
+    //     since `reindexNewerThan` is read again for that reason.
     //   • Virtual filesystems / network shares: mtime may be 0 (see fs.ts
-    //     stat() for rationale), in which case both values are 0 and the
-    //     file is treated as unchanged until a hash-aware comparison is added.
-    const stat = await storage.stat(entry.path);
+    //     stat() for rationale, "unknown"). Such a file is always read again.
+    let stat: StorageStat;
+    try {
+      stat = await storage.stat(entry.path);
+    } catch (err) {
+      // Gone since the listing, as in buildIndex: reported, not fatal.
+      errors.push({ path: entry.path, message: `${err}` });
+      continue;
+    }
     const existingPage = existing.get(relativePath);
 
     // A page with a publish window is time-dependent, so its entry can't be
-    // reused on mtime alone.
+    // reused on mtime alone. An mtime of 0 means "unknown" (the memory adapter, file
+    // systems that keep none): two zeros are no evidence that the file is unchanged.
     if (
-      existingPage && existingPage.mtime === stat.mtime &&
+      existingPage && stat.mtime !== 0 && existingPage.mtime === stat.mtime &&
+      !(options.reindexNewerThan !== undefined && stat.mtime >= options.reindexNewerThan) &&
       existingPage.publishAt === undefined && existingPage.unpublishAt === undefined
     ) {
       // Unchanged — reuse existing index entry
       pages.push(existingPage);
+      for (const e of options.existingErrors ?? []) {
+        if (e.path === entry.path) errors.push(e);
+      }
 
       // Rebuild taxonomy from existing data
       if (existingPage.taxonomy) {
@@ -410,6 +442,7 @@ export async function updateIndex(
     errors,
     duration,
     homeSlug,
+    reindexed,
   };
 }
 
