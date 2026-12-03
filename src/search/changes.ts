@@ -47,7 +47,11 @@ export function diffIndex(
     injected: { all: records, upsert: [], remove: [] },
   };
   for (const [key, { page, json }] of now.pages) {
-    if (before.pages.get(key)?.json !== json) changes.upsert.push(page);
+    const old = before.pages.get(key);
+    if (old?.json === json) continue;
+    changes.upsert.push(page);
+    // A page that moved leaves its old address behind: the engine has to drop it.
+    if (old && old.page.route !== page.route) changes.remove.push(old.page);
   }
   for (const [key, { page }] of before.pages) {
     if (!now.pages.has(key)) changes.remove.push(page);

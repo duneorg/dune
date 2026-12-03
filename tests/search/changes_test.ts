@@ -38,6 +38,13 @@ Deno.test("diffIndex: added, changed (even only by mtime) and removed pages", ()
   assertEquals(gone.upsert, []);
 });
 
+Deno.test("diffIndex: a page that moved is removed at its old route and upserted at the new", () => {
+  const moved = { ...B, route: "/elsewhere", mtime: 2 };
+  const d = diff([[A, B], []], [[A, moved], []]);
+  assertEquals(d.upsert.map((p) => p.route), ["/elsewhere"]);
+  assertEquals(d.remove.map((p) => p.route), ["/b"]);
+});
+
 Deno.test("diffIndex: a page that stopped being published is an upsert, not a removal", () => {
   const d = diff([[A], []], [[{ ...A, published: false }], []]);
   assertEquals(d.upsert.map((p) => p.sourcePath), ["a"]);

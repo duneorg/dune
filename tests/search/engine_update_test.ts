@@ -124,6 +124,11 @@ Deno.test("update() gives the index a full build would, step by step", async () 
       p.sourcePath === "c/default.md" ? { ...p, taxonomy: { tag: ["alpha"] }, mtime: mtime++ } : p
     );
   });
+  await step("page moved to another route", () => {
+    pages = pages.map((p) =>
+      p.sourcePath === "c/default.md" ? { ...p, route: "/moved", mtime: mtime++ } : p
+    );
+  });
   await step("record changed, added and removed", () => {
     records.length = 0;
     records.push(rec("/pdf/1", "wombat pdf"), rec("/pdf/2", "kangaroo pdf"));

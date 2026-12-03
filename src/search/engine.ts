@@ -129,7 +129,10 @@ export interface SearchChanges {
   pages: PageIndex[];
   /** Pages added, or whose index entry (including its file's modification time) changed. */
   upsert: PageIndex[];
-  /** Pages that no longer exist. */
+  /**
+   * Pages that no longer exist, and the previous entry of a page whose route
+   * changed (a moved page is removed at its old route and upserted at the new one).
+   */
   remove: PageIndex[];
   /** The plugin-injected records, as `rebuild()` would receive them. */
   injected: {
