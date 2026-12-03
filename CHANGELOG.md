@@ -15,6 +15,8 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 - **A rebuild reads only the content files that changed (#222).** `engine.rebuild()` (after an inline or admin save, a webhook, a watched change) used to read and parse every page; it now reuses the entry of every file whose modification time is unchanged, which roughly halves a rebuild on a large site (about 490 ms to 280 ms for 4500 pages). Everything is read again when the theme's templates, the languages, the facet fields or the blueprints changed, and a file modified within two seconds of the previous build is read again too. A storage that reports no modification time (the memory adapter, some file systems) is always read in full. `system.content.incremental_index: false` goes back to reading every file each time.
 
+- **The search index refreshes after a pause in content changes, not after every one (#222).** A refresh re-reads every page and ran alongside the next save's rebuild, which roughly doubled its time on a large site. It now waits `system.search.refresh_delay_ms` (default 1000) after the last change, and at most five times that during continuous editing, so search results can lag a save by about a second. Set it to `0` for the old behaviour.
+
 ### Fixed
 
 - **A page saved by inline editing is served with its new content under `dune serve` (#217).** The editor wrote the file, but the engine kept the page it had already loaded until something else rebuilt, so a reload showed the old text. Core now rebuilds the index after a successful write through `/api/inline-edit/*`, before it answers; an editing plugin does not need to.
@@ -88,6 +90,8 @@ Check these before upgrading an existing site.
 - **`PLUGIN_API_VERSION` from `@dune/core/plugins` is `"2.0"`, the version of the package core is tested against, not `"0.7"` (#183).** Deprecated, removal in 1.0: use `requiresCore`.
 
 ### Added
+
+- **`cdn.purge: changed` purges only what shows an edited text (#222).** After a rebuild, Dune purges every public address by default (`all`, unchanged), which is one provider call per 30 pages. With `changed`, a rebuild that only changed the text of existing pages purges those pages, the pages that stand for the folders above them and the home page (not the flat files beside them); any other change (a page added, removed or moved, or new frontmatter) still purges everything. A page elsewhere that lists or embeds that text, such as a "latest posts" block in a layout, stays cached until its own cache lifetime ends.
 
 - **More media types next to content (#185).** `doc docx xls xlsx ppt pptx odt ods odp rtf txt epub ics vcf m4a flac mov vtt srt` are now served like images and PDFs. `system.content.extra_media_types` lists further extensions, served as downloads (`application/octet-stream`); page sources, YAML, code, configuration and key files cannot be added. Check your content folders: a file of one of these types next to a page, a `notes.txt` for instance, is now reachable at the page's address.
 

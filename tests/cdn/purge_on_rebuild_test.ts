@@ -10,17 +10,19 @@ import { bootstrap } from "../../src/runtime/bootstrap.ts";
 const opts = { sanitizeOps: false, sanitizeResources: false };
 const BASE = "https://www.example.com";
 
-const CDN_YAML = `cdn:
+const cdnYaml = (purge?: string) =>
+  `cdn:
   provider: cloudflare
   base_url: ${BASE}
-  cloudflare:
+${purge ? `  purge: ${purge}\n` : ""}  cloudflare:
     zoneId: zone
     apiToken: token
 `;
+const CDN_YAML = cdnYaml();
 
 type Site = {
   ctx: Awaited<ReturnType<typeof bootstrap>>;
-  write: (path: string, frontmatter?: string) => Promise<void>;
+  write: (path: string, frontmatter?: string, body?: string) => Promise<void>;
   remove: (path: string) => Promise<void>;
   move: (from: string, to: string) => Promise<void>;
   /** Rebuild and return the purged paths (base URL removed), sorted. */
@@ -30,7 +32,7 @@ type Site = {
 
 async function withSite(
   files: string[],
-  config: { site?: string; system?: string },
+  config: { site?: string; system?: string; purge?: string },
   fn: (site: Site) => Promise<void>,
 ) {
   const root = await Deno.makeTempDir({ prefix: "dune_test_cdn_purge_" });
@@ -46,16 +48,16 @@ async function withSite(
     return Promise.resolve(Response.json({ success: true }));
   }) as typeof fetch;
 
-  const write = async (path: string, frontmatter = "") => {
+  const write = async (path: string, frontmatter = "", body = "Body") => {
     const file = join(root, "content", path);
     await Deno.mkdir(dirname(file), { recursive: true });
-    await Deno.writeTextFile(file, `---\ntitle: T\n${frontmatter}---\n\nBody\n`);
+    await Deno.writeTextFile(file, `---\ntitle: T\n${frontmatter}---\n\n${body}\n`);
   };
   try {
     await Deno.mkdir(join(root, "config"), { recursive: true });
     await Deno.writeTextFile(
       join(root, "config", "site.yaml"),
-      `title: T\nurl: ${BASE}\n${config.site ?? ""}${CDN_YAML}`,
+      `title: T\nurl: ${BASE}\n${config.site ?? ""}${cdnYaml(config.purge)}`,
     );
     if (config.system) {
       await Deno.writeTextFile(join(root, "config", "system.yaml"), config.system);
@@ -223,6 +225,115 @@ Deno.test("cdn purge: addresses from a failed purge are sent again", opts, async
     },
   );
 });
+
+// ─── purge: changed ──────────────────────────────────────────────────────────
+
+const TREE = [
+  "01.home/default.md",
+  "02.blog/default.md",
+  "02.blog/01.first/default.md",
+  "02.blog/02.second/default.md",
+  "03.about/default.md",
+];
+
+Deno.test("cdn purge changed: a rebuild that changed nothing purges nothing", opts, async () => {
+  await withSite(TREE, { purge: "changed" }, async ({ rebuild }) => {
+    assertEquals(await rebuild(), []);
+  });
+});
+
+Deno.test(
+  "cdn purge changed: an edited text purges the page, the pages above it and home",
+  opts,
+  async () => {
+    await withSite(TREE, { purge: "changed" }, async ({ rebuild, write }) => {
+      await new Promise((r) => setTimeout(r, 20));
+      await write("02.blog/01.first/default.md", "", "Edited");
+      assertEquals(await rebuild(), ["/", "/blog/", "/blog/first/", "/home/"]);
+      // Nothing changed since: nothing to purge.
+      assertEquals(await rebuild(), []);
+    });
+  },
+);
+
+Deno.test("cdn purge changed: changed frontmatter still purges everything", opts, async () => {
+  await withSite(TREE, { purge: "changed" }, async ({ rebuild, write }) => {
+    await new Promise((r) => setTimeout(r, 20));
+    await write("03.about/default.md", "nav_title: About us\n");
+    assertEquals(await rebuild(), [
+      "/",
+      "/about/",
+      "/blog/",
+      "/blog/first/",
+      "/blog/second/",
+      "/home/",
+    ]);
+  });
+});
+
+Deno.test("cdn purge changed: a page added or removed purges everything", opts, async () => {
+  await withSite(TREE, { purge: "changed" }, async ({ rebuild, write, remove }) => {
+    await write("04.new/default.md");
+    assertEquals((await rebuild()).length, 7);
+    await remove("04.new");
+    assert((await rebuild()).includes("/new/"));
+  });
+});
+
+Deno.test("cdn purge changed: addresses from a failed purge are sent again", opts, async () => {
+  await withSite(TREE, { purge: "changed" }, async ({ rebuild, write, failNextPurge }) => {
+    await new Promise((r) => setTimeout(r, 20));
+    await write("03.about/default.md", "", "Edited");
+    failNextPurge();
+    assertEquals(await rebuild(), []);
+    // Nothing new changed, but the earlier purge never arrived.
+    assertEquals(await rebuild(), ["/", "/about/", "/home/"]);
+    assertEquals(await rebuild(), []);
+  });
+});
+
+Deno.test("cdn purge changed: a failed full purge is not downgraded", opts, async () => {
+  await withSite(TREE, { purge: "changed" }, async ({ rebuild, write, remove, failNextPurge }) => {
+    await remove("03.about");
+    failNextPurge();
+    assertEquals(await rebuild(), []);
+    await new Promise((r) => setTimeout(r, 20));
+    await write("02.blog/01.first/default.md", "", "Edited");
+    assert((await rebuild()).includes("/about/"), "the deleted page is purged by the retry");
+  });
+});
+
+Deno.test("cdn purge changed: multilingual addresses of an edited page", opts, async () => {
+  await withSite(
+    MULTI,
+    { system: languages(false), purge: "changed" },
+    async ({ rebuild, write }) => {
+      await new Promise((r) => setTimeout(r, 20));
+      await write("02.about/default.de.md", "", "Bearbeitet");
+      assertEquals(
+        await rebuild(),
+        ["/de", "/de/", "/de/about/", "/de/home/", "/home/", "/"].sort(),
+      );
+    },
+  );
+});
+
+Deno.test(
+  "cdn purge changed: editing one flat file leaves the flat files next to it alone",
+  opts,
+  async () => {
+    const flats = Array.from({ length: 20 }, (_, n) => `articles/article-${n}.md`);
+    await withSite(
+      ["01.home/default.md", "articles/default.md", ...flats],
+      { purge: "changed" },
+      async ({ rebuild, write }) => {
+        await new Promise((r) => setTimeout(r, 20));
+        await write("articles/article-3.md", "", "Edited");
+        assertEquals(await rebuild(), ["/", "/articles/", "/articles/article-3", "/home/"]);
+      },
+    );
+  },
+);
 
 // ─── base_url ────────────────────────────────────────────────────────────────
 

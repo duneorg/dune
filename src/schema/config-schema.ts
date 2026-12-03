@@ -319,6 +319,13 @@ export const CONFIG_SCHEMA = {
               description:
                 "Stop startup when a search engine fails to build. Default: log it, retry in the background, and fall back to the built-in engine.",
             },
+            refresh_delay_ms: {
+              type: "integer",
+              minimum: 0,
+              default: 1000,
+              description:
+                "Milliseconds the search index waits after a content change before refreshing; each change restarts the wait. 0 refreshes right after every change.",
+            },
             analytics: {
               type: "boolean",
               default: false,

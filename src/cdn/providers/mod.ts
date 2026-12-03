@@ -26,6 +26,8 @@ import { expandEnvRef } from "../../config/env-ref.ts";
  */
 export interface CdnConfig {
   provider?: "cloudflare" | "fastly" | "bunny" | "custom";
+  /** Which addresses to purge after a rebuild; see `site.cdn.purge`. */
+  purge?: "all" | "changed";
   /** Base URL of the site as seen by the CDN — used to build absolute purge URLs. */
   base_url?: string;
   cloudflare?: { zoneId: string; apiToken: string };
