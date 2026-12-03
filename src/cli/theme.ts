@@ -24,6 +24,11 @@ import {
   isRemoteThemeSpecifier,
   resolveThemePackageRoot,
 } from "../themes/reference.ts";
+import {
+  ensureThemeApiImport,
+  THEME_API_SPECIFIER,
+  THEME_API_TARGET,
+} from "../themes/theme-api.ts";
 
 // ─── theme:list ─────────────────────────────────────────────────────────────
 
@@ -177,6 +182,12 @@ export async function themeInstallCommand(
 
   if (isRemoteThemeSpecifier(resolvedSrc)) {
     await addThemeImport(root, resolvedSrc);
+  } else if (await ensureThemeApiImport(join(root, "deno.json"))) {
+    // A theme loaded from files resolves its imports through the site's map.
+    console.log(
+      `  ✓ Added deno.json import: "${THEME_API_SPECIFIER}": "${THEME_API_TARGET}"`,
+    );
+    await syncLockfile(root);
   }
 
   if (opts.activate) {
@@ -341,6 +352,10 @@ async function addThemeImport(root: string, specifier: string): Promise<void> {
     console.log(`  ✓ Added deno.json import: "${key}": "${specifier}"`);
   }
 
+  await syncLockfile(root);
+}
+
+async function syncLockfile(root: string): Promise<void> {
   console.log(`\n  🔒 Syncing lockfile…`);
   try {
     await lockfileSyncCommand(root, {});

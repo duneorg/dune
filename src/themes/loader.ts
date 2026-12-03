@@ -28,6 +28,7 @@ import type { StorageAdapter } from "../storage/types.ts";
 import type { Page, PageIndex, TemplateComponent } from "../content/types.ts";
 import type { LoadedTemplate, ResolvedTheme, ThemeManifest } from "./types.ts";
 import { parseTemplateOutput, type TemplateOutput } from "./output.ts";
+import { themeApiImportHint } from "./theme-api.ts";
 import { logger } from "../core/logger.ts";
 import type { ThemePackageIndex } from "./packages.ts";
 import {
@@ -440,7 +441,7 @@ export async function createThemeLoader(options: ThemeLoaderOptions): Promise<Th
             !_warnedTemplateFailures.has(absPath)
           ) {
             _warnedTemplateFailures.add(absPath);
-            console.warn(`  ⚠️  Failed to load template ${absPath}: ${err}`);
+            warnLoadFailure("template", absPath, err);
           }
         }
         current = active.parent;
@@ -507,8 +508,13 @@ export async function createThemeLoader(options: ThemeLoaderOptions): Promise<Th
             layoutCache.set(name, { component, mtime, absPath, lastChecked: Date.now() });
             return component;
           }
-        } catch {
-          // Continue to parent
+        } catch (err) {
+          // Continue to parent. Usually silent (a theme need not define the
+          // layout), but an unmapped theme-api import is the site's to fix.
+          if (themeApiImportHint(err) && !_warnedTemplateFailures.has(absPath)) {
+            _warnedTemplateFailures.add(absPath);
+            warnLoadFailure("layout", absPath, err);
+          }
         }
         current = active.parent;
       }
@@ -628,6 +634,11 @@ const _warnedTemplates = new Set<string>();
  * was actually just deployed.
  */
 const _warnedTemplateFailures = new Set<string>();
+
+function warnLoadFailure(kind: "template" | "layout", path: string, err: unknown): void {
+  const hint = themeApiImportHint(err);
+  console.warn(`  ⚠️  Failed to load ${kind} ${path}: ${err}${hint ? `\n     ${hint}` : ""}`);
+}
 
 /**
  * True when the template source has a static component import but does NOT

@@ -323,6 +323,7 @@ const DENO_JSON = `{
     "preact/jsx-dev-runtime": "npm:preact@^10/jsx-dev-runtime",
     "preact-render-to-string": "npm:preact-render-to-string@^6",
     "@dune/core": "jsr:@dune/core@^0.37",
+    "${THEME_API_SPECIFIER}": "${THEME_API_TARGET}",
 ${Object.entries(DUNE_CORE_RUNTIME_IMPORTS).map(([k, v]) => `    "${k}": "${v}"`).join(",\n")}
   },
   "tasks": {
@@ -544,6 +545,7 @@ import {
   ENTRYPOINT_TASKS,
   MAIN_TS_TEMPLATE,
 } from "./entrypoint-template.ts";
+import { THEME_API_SPECIFIER, THEME_API_TARGET } from "../themes/theme-api.ts";
 import { warnIfUnregisteredWorkspaceMember } from "./workspace-member-check.ts";
 
 export async function newCommand(

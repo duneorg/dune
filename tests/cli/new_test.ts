@@ -88,6 +88,17 @@ Deno.test("dune new: tasks invoke main.ts, not the dune shim or a jsr: re-exec",
   }
 });
 
+Deno.test("dune new: import map includes @dune/theme-api for themes loaded from files", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    await newCommand(dir);
+    const denoJson = JSON.parse(await Deno.readTextFile(join(dir, "deno.json")));
+    assertEquals(denoJson.imports["@dune/theme-api"], "jsr:@dune/theme-api@^1");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test("dune new: import map includes dune-core's full runtime dependency closure", async () => {
   // With no re-exec, there's no merge step to supply dune-core's own internal
   // imports on top of the site's — the site's map has to carry all of them
