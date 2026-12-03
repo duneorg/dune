@@ -35,6 +35,7 @@
 import type {
   FacetCounts,
   InjectedSearchRecord,
+  SearchChanges,
   SearchEngine,
   SearchOptions,
   SearchResult,
@@ -93,6 +94,16 @@ export interface SearchManagerOptions {
 
 /** Extended search interface with multi-engine management. */
 export interface SearchManager extends SearchEngine {
+  /**
+   * Re-index after a content change. With `changes`, engines that are in step
+   * with the index and implement `update()` get only that; all others are
+   * rebuilt from `pages`.
+   */
+  rebuild(
+    pages: PageIndex[],
+    injectedRecords?: InjectedSearchRecord[],
+    changes?: SearchChanges,
+  ): Promise<void>;
   /** Register a named engine. Replaces any existing registration for that name. */
   register(name: string, engine: SearchEngine): void;
   /** Switch the active engine at runtime. Throws if name is not registered. */
@@ -223,9 +234,12 @@ export function createSearchManager(
     return null;
   }
 
-  async function runAll(op: "build" | "rebuild", fn: (e: SearchEngine) => Promise<void>) {
+  async function runAll(
+    op: "build" | "rebuild",
+    fn: (e: SearchEngine, entry: Entry) => Promise<void>,
+  ) {
     const errors = await Promise.all(
-      [...entries].map(([name, entry]) => attempt(name, entry, op, () => fn(entry.engine))),
+      [...entries].map(([name, entry]) => attempt(name, entry, op, () => fn(entry.engine, entry))),
     );
     return errors;
   }
@@ -335,10 +349,19 @@ export function createSearchManager(
       }
     },
 
-    async rebuild(pages: PageIndex[], injectedRecords?: InjectedSearchRecord[]): Promise<void> {
+    async rebuild(
+      pages: PageIndex[],
+      injectedRecords?: InjectedSearchRecord[],
+      changes?: SearchChanges,
+    ): Promise<void> {
       lastPages = pages;
       lastRecords = injectedRecords;
-      await runAll("rebuild", (e) => e.rebuild(pages, injectedRecords));
+      await runAll("rebuild", (e, entry) =>
+        // An engine that is in step with the last index and can take a change gets only
+        // that; any other (never built, failing, or without update()) is rebuilt in full.
+        changes && entry.state === "ready" && e.update
+          ? e.update(changes)
+          : e.rebuild(pages, injectedRecords));
     },
 
     async search(

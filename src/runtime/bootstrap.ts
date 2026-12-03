@@ -55,6 +55,12 @@ import type { SectionRegistry } from "../sections/registry.ts";
 import { createCdnProvider } from "../cdn/providers/mod.ts";
 import { CdnManager } from "../cdn/manager.ts";
 import { publicPaths } from "../cdn/purge-paths.ts";
+import {
+  diffIndex,
+  type IndexedSnapshot,
+  isEmptyChange,
+  snapshotIndex,
+} from "../search/changes.ts";
 import { changedBodies, pathsShowingBodies } from "../cdn/purge-plan.ts";
 import { detectHomeSlug } from "../content/index-builder.ts";
 import { type ContentApi, createContentApi } from "../content/api.ts";
@@ -503,6 +509,10 @@ export async function bootstrap(
   if (buildSearch) {
     await search.build();
   }
+  // The index as the search engines last saw it: the next refresh tells them what differs.
+  let indexedSnapshot: IndexedSnapshot | null = buildSearch
+    ? snapshotIndex(engine.pages, injectedRecords)
+    : null;
 
   // Keep what is derived from the page index in step with it. `engine.rebuild()`
   // gives the engine a new `pages` array and nothing else holds on to it: the
@@ -529,7 +539,20 @@ export async function bootstrap(
       // `injectedRecords` they were handed at creation).
       injectedRecords.length = 0;
       injectedRecords.push(...fresh);
-      await search.rebuild(engine.pages, injectedRecords);
+      const pages = engine.pages;
+      const now = snapshotIndex(pages, injectedRecords);
+      // Engines that can take a change get only what differs; the others, and any that
+      // is failing, are rebuilt in full by the manager. Nothing differs: nothing to do.
+      const changes = indexedSnapshot
+        ? diffIndex(indexedSnapshot, now, pages, injectedRecords)
+        : undefined;
+      if (changes && isEmptyChange(changes)) {
+        indexedSnapshot = now;
+        return;
+      }
+      await search.rebuild(pages, injectedRecords, changes);
+      // The manager never throws: an engine that failed retries a full rebuild itself.
+      indexedSnapshot = now;
     } catch (err) {
       logger.warn("search.refresh_failed", {
         reason: err instanceof Error ? err.message : String(err),

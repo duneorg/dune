@@ -11,6 +11,10 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ## [Unreleased]
 
+### Added
+
+- **Search engines can be updated instead of rebuilt (#226).** After a content change the search refresh compares the page index and the plugin-injected records with what the engines last got, and calls `update()` with only what differs on an engine that has it (`SearchEngine.update`, `@dune/plugin-api` 2.1.0). The built-in engine does; the Meilisearch and Orama engines follow in their own releases. An engine without `update()`, one that is failing, or one whose `update()` throws gets a full rebuild as before, and a refresh with nothing changed does nothing. Core now pins `@dune/plugin-api` 2.1.0.
+
 ### Changed
 
 - **A rebuild reads only the content files that changed (#222).** `engine.rebuild()` (after an inline or admin save, a webhook, a watched change) used to read and parse every page; it now reuses the entry of every file whose modification time is unchanged, which roughly halves a rebuild on a large site (about 490 ms to 280 ms for 4500 pages). Everything is read again when the theme's templates, the languages, the facet fields or the blueprints changed, and a file modified within two seconds of the previous build is read again too. A storage that reports no modification time (the memory adapter, some file systems) is always read in full. `system.content.incremental_index: false` goes back to reading every file each time.
