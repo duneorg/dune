@@ -11,6 +11,10 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ## [Unreleased]
 
+### Changed
+
+- **The search index refreshes after a pause in content changes, not after every one (#222).** A refresh re-reads every page and ran alongside the next save's rebuild, which roughly doubled its time on a large site. It now waits `system.search.refresh_delay_ms` (default 1000) after the last change, and at most five times that during continuous editing, so search results can lag a save by about a second. Set it to `0` for the old behaviour.
+
 ### Fixed
 
 - **A page saved by inline editing is served with its new content under `dune serve` (#217).** The editor wrote the file, but the engine kept the page it had already loaded until something else rebuilt, so a reload showed the old text. Core now rebuilds the index after a successful write through `/api/inline-edit/*`, before it answers; an editing plugin does not need to.

@@ -128,6 +128,16 @@ export interface SystemConfig {
      */
     fail_on_startup?: boolean;
     /**
+     * How long the search index waits after a content change before it
+     * refreshes, in milliseconds. A refresh re-reads every page, so one per save
+     * slows the saves that follow; each change restarts the wait, and during
+     * continuous editing the refresh still runs at least every five times this
+     * long. Search results lag a change by about this long. `0` refreshes right
+     * after every change.
+     * Default: 1000.
+     */
+    refresh_delay_ms?: number;
+    /**
      * Count `GET /api/search` queries (the query text and its result count,
      * no IP or user data) in `{admin.runtime_dir}/search-analytics.json` so
      * editors can see top queries and zero-result queries. It keeps counters
