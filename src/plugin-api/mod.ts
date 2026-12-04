@@ -42,6 +42,7 @@ export { AuthoringError, isAuthoringError } from "../authoring/types.ts";
 export type {
   AddedMedia,
   AuthoringEditor,
+  BoundAuthoring,
   CreatedPage,
   NewPageInput,
   PluginAuthoring,

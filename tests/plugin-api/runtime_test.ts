@@ -38,6 +38,7 @@ Deno.test(
       assertEquals(
         Object.keys(runtime).sort(),
         [
+          "authoring",
           "authz",
           "config",
           "contentApi",

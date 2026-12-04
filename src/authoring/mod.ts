@@ -16,10 +16,12 @@ import type { DuneEngine } from "../core/engine.ts";
 import type { DuneConfig } from "../config/types.ts";
 import type { HookRegistry } from "../hooks/types.ts";
 import { logger } from "../core/logger.ts";
+import type { PluginEditorResolution } from "../auth/editor.ts";
 import {
   type AddedMedia,
   type AuthoringEditor,
   AuthoringError,
+  type BoundAuthoring,
   type CreatedPage,
   type NewPageInput,
   type PluginAuthoring,
@@ -29,6 +31,7 @@ export { AuthoringError, isAuthoringError } from "./types.ts";
 export type {
   AddedMedia,
   AuthoringEditor,
+  BoundAuthoring,
   CreatedPage,
   NewPageInput,
   PluginAuthoring,
@@ -314,4 +317,28 @@ export function createAuthoring(deps: AuthoringDeps): PluginAuthoring {
   };
 
   return service;
+}
+
+/**
+ * The service for one request's editor. `who` is looked up when a method is
+ * called and must resolve to the editor (core has already checked it for the
+ * request); a request that no longer resolves is refused with a 403.
+ */
+export function bindAuthoring(
+  service: PluginAuthoring,
+  who: () => Promise<PluginEditorResolution>,
+): BoundAuthoring {
+  const editor = async (): Promise<AuthoringEditor> => {
+    const resolved = await who();
+    if (!resolved.ok) throw new AuthoringError("You may not do this", 403);
+    return resolved;
+  };
+  return {
+    createPage: async (input) => service.createPage(await editor(), input),
+    setPublished: async (sourcePath, published) =>
+      service.setPublished(await editor(), sourcePath, published),
+    addMedia: async (input) => service.addMedia(await editor(), input),
+    removeMedia: async (input) => service.removeMedia(await editor(), input),
+    run: async (permission, work) => service.run(await editor(), permission, work),
+  };
 }

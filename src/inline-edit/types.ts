@@ -16,6 +16,8 @@
  * response, so the provider does not need to.
  */
 
+import type { BoundAuthoring } from "../authoring/types.ts";
+
 // ── Presence ──────────────────────────────────────────────────────────────────
 
 /** Active editor info returned by {@link InlineEditManager.getPresence}. */
@@ -71,6 +73,11 @@ export interface InlineEditRequestContext {
    * this site. Lets a handler apply its own ownership rules.
    */
   pageFrontmatter(sourcePath: string): Promise<Record<string, unknown> | null>;
+  /**
+   * Add pages and files as this editor: the runtime's `authoring` service with the
+   * editor already applied.
+   */
+  authoring: BoundAuthoring;
 }
 
 // ── Manager ───────────────────────────────────────────────────────────────────

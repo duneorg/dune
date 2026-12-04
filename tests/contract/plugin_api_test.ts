@@ -62,6 +62,7 @@ import type { PluginEditorResolution } from "../../src/auth/editor.ts";
 import type {
   AddedMedia,
   AuthoringEditor,
+  BoundAuthoring,
   CreatedPage,
   NewPageInput,
   PluginAuthoring,
@@ -151,6 +152,7 @@ same<NewPageInput, P.NewPageInput>();
 same<CreatedPage, P.CreatedPage>();
 same<AddedMedia, P.AddedMedia>();
 same<PluginAuthoring, P.PluginAuthoring>();
+same<BoundAuthoring, P.BoundAuthoring>();
 same<TransformPage["draft"], PackageTransformPage["draft"]>();
 handsOut<Logger, P.Logger>();
 
@@ -159,7 +161,7 @@ takesIn<P.SearchEngine, SearchEngine>();
 takesIn<P.InjectedSearchRecord, InjectedSearchRecord>();
 takesIn<P.InlineEditManager, InlineEditManager>();
 same<EditorIdentity, P.EditorIdentity>();
-same<InlineEditRequestContext, P.InlineEditRequestContext>();
+handsOut<InlineEditRequestContext, P.InlineEditRequestContext>();
 
 // --- identity: a provider supplies its own stores and cores consumes them -
 handsOut<User, P.User>();

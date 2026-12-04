@@ -79,6 +79,18 @@ export interface AddedMedia {
 }
 
 /**
+ * {@link PluginAuthoring} for the editor of one request: the same methods without
+ * `who`. Handed to the `editor.inline` provider as `InlineEditRequestContext.authoring`.
+ */
+export interface BoundAuthoring {
+  createPage(input: NewPageInput): Promise<CreatedPage>;
+  setPublished(sourcePath: string, published: boolean): Promise<{ published: boolean }>;
+  addMedia(input: { page: string; file: File }): Promise<AddedMedia>;
+  removeMedia(input: { page: string; name: string }): Promise<void>;
+  run<T>(permission: string, work: () => Promise<T>): Promise<T>;
+}
+
+/**
  * Adding and changing content on behalf of an editor. Every method throws an
  * {@link AuthoringError} when it refuses, and returns once the index has been
  * rebuilt, so the change is on the site. Writes run one after another, so two at
