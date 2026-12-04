@@ -59,6 +59,18 @@ import type { ScheduledAction } from "../../src/workflow/types.ts";
 import type { PluginApp, PluginRouteContext } from "../../src/plugin-api/app.ts";
 import type { PluginServices } from "../../src/plugin-api/services.ts";
 import type { PluginEditorResolution } from "../../src/auth/editor.ts";
+import type {
+  AddedMedia,
+  AuthoringEditor,
+  BoundAuthoring,
+  CreatedPage,
+  NewPageInput,
+  PluginAuthoring,
+} from "../../src/authoring/types.ts";
+import {
+  AuthoringError as CoreAuthoringError,
+  isAuthoringError as coreIsAuthoringError,
+} from "../../src/authoring/types.ts";
 import type { User, UserCreate } from "../../src/auth/types.ts";
 import type { UserStore } from "../../src/auth/user-store.ts";
 import type { Session } from "../../src/session/types.ts";
@@ -135,6 +147,12 @@ handsOut<Scheduler, P.Scheduler>();
 handsOut<StagingEngine, P.StagingEngine>();
 handsOut<RateLimiter, P.RateLimiter>();
 handsOut<PluginEditorResolution, P.PluginEditorResolution>();
+same<AuthoringEditor, P.AuthoringEditor>();
+same<NewPageInput, P.NewPageInput>();
+same<CreatedPage, P.CreatedPage>();
+same<AddedMedia, P.AddedMedia>();
+same<PluginAuthoring, P.PluginAuthoring>();
+same<BoundAuthoring, P.BoundAuthoring>();
 same<TransformPage["draft"], PackageTransformPage["draft"]>();
 handsOut<Logger, P.Logger>();
 
@@ -143,7 +161,7 @@ takesIn<P.SearchEngine, SearchEngine>();
 takesIn<P.InjectedSearchRecord, InjectedSearchRecord>();
 takesIn<P.InlineEditManager, InlineEditManager>();
 same<EditorIdentity, P.EditorIdentity>();
-same<InlineEditRequestContext, P.InlineEditRequestContext>();
+handsOut<InlineEditRequestContext, P.InlineEditRequestContext>();
 
 // --- identity: a provider supplies its own stores and cores consumes them -
 handsOut<User, P.User>();
@@ -216,6 +234,19 @@ Deno.test("core pins plugin-api to an exact version and states that version", ()
   assertEquals(/^jsr:@dune\/plugin-api@\d+\.\d+\.\d+$/.test(pin), true);
   assertEquals(PLUGIN_API_SPECIFIER, pin);
   assertEquals(CORE_PLUGIN_API_VERSION, PACKAGE_PLUGIN_API_VERSION);
+});
+
+Deno.test("an AuthoringError from the package or from core is recognised by both", async () => {
+  const { AuthoringError: PluginAuthoringError, isAuthoringError: pluginIs } = await import(
+    "@dune/plugin-api"
+  );
+  for (const err of [new PluginAuthoringError("x", 403), new CoreAuthoringError("x", 403)]) {
+    assertEquals(pluginIs(err), true);
+    assertEquals(coreIsAuthoringError(err), true);
+    assertEquals((err as { status: number }).status, 403);
+  }
+  assertEquals(pluginIs(new Error("x")), false);
+  assertEquals(coreIsAuthoringError(new Error("x")), false);
 });
 
 Deno.test("isDuneError behaves the same in the package and in core", () => {

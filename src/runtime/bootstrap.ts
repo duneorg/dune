@@ -54,6 +54,7 @@ import { sectionRegistry } from "../sections/registry.ts";
 import type { SectionRegistry } from "../sections/registry.ts";
 import { createCdnProvider } from "../cdn/providers/mod.ts";
 import { CdnManager } from "../cdn/manager.ts";
+import { createAuthoring, type PluginAuthoring } from "../authoring/mod.ts";
 import { publicPaths } from "../cdn/purge-paths.ts";
 import {
   diffIndex,
@@ -101,6 +102,8 @@ export interface BootstrapResult {
    * lazily from here; this is the future `PluginRuntime.jobs`.
    */
   jobScheduler?: import("../jobs/mod.ts").JobScheduler;
+  /** Adds pages and files on behalf of an editor: `PluginRuntime.authoring`. */
+  authoring: PluginAuthoring;
   /** Core-only: declares and resolves capabilities. Plugins see `capabilities` instead. */
   capabilityRegistry: CapabilityRegistry;
   imageHandler: ImageHandler;
@@ -876,6 +879,7 @@ export async function bootstrap(
 
   const contentApi = createContentApi({ engine, search, collections, taxonomy });
   hooks.setContentApi(contentApi);
+  const authoring = createAuthoring({ engine, hooks, config });
 
   return {
     engine,
@@ -900,6 +904,7 @@ export async function bootstrap(
     pluginPublicRoutes,
     sections: sectionRegistry,
     contentApi,
+    authoring,
     searchAnalytics,
     submissions: createSubmissionManager({
       storage,

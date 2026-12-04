@@ -236,6 +236,13 @@ export const CONFIG_SCHEMA = {
               default: "content",
               description: "Content directory path",
             },
+            max_upload_mb: {
+              type: "number",
+              exclusiveMinimum: 0,
+              default: 25,
+              description:
+                "Largest file, in megabytes, that an editor can add to a page from the site.",
+            },
             incremental_index: {
               type: "boolean",
               default: true,

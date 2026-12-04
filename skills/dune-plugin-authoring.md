@@ -396,6 +396,26 @@ export default {
 - It answers 401 during `mount()` and wherever the site is not served by `createDuneApp()` (a headless entrypoint calling `mountPlugins()`, for instance).
 - `editor.relation` is `admin`, `editor` or `author`. An `author` may only edit pages it created (`createdBy` in frontmatter); your handler must apply that.
 
+### Adding pages and files: `runtime.authoring`
+
+Don't write content files yourself. `runtime.authoring` (core 0.37.5+, plugin-api 2.2) is the one write path: it checks permissions, stamps `createdBy`, keeps the write queue, rebuilds the index before it returns and fires the page hooks with the actor.
+
+```ts
+const page = await runtime.authoring.createPage(editor, {
+  parent: "stories/default.md",   // sourcePath of the page it goes under, or null for the root
+  title: "New story",
+  template: "story",
+  published: false,               // drafts by default
+});
+await runtime.authoring.addMedia(editor, { page: page.sourcePath, file });   // file: a File
+await runtime.authoring.setPublished(editor, page.sourcePath, true);
+```
+
+- `editor` is `result.editor` from `resolveEditor`. In an `editor.inline` provider use `ctx.authoring`, which has the editor already applied (no `editor` argument).
+- Authors may create pages and add files only on pages they created; removing files (`removeMedia(editor, { page, name })`) needs `media.delete` (editor and up). Failures throw `AuthoringError` with an HTTP `status`; test with `isAuthoringError(err)` and answer with that status.
+- `runtime.authoring.run(editor, "pages.update", fn)` checks the permission, serializes your own multi-step write with the others and rebuilds afterwards (announcing the change with the page hooks is up to `fn`); use it for site-specific content shapes instead of rolling a queue.
+- For the common cases, configure `add:` entries on the inline-edit plugin and write no code.
+
 For authz checks on other users use `runtime.authz?.check(...)` on `{ type: "app", id: "site" }`; `services.authz.seedAdminTuples()` seeds tuples for your own accounts.
 
 **Serving the editor.** The `editor.inline` slot is how `@dune/plugin-inline-edit` plugs in. Core owns `/api/inline-edit/*`: it resolves the editor, checks `pages.update` and (for writes) that the request is same-origin, then calls your `InlineEditManager`: `handleUpgrade(req, user)` for the WebSocket and `handleRequest(req, { editor, path, pageFrontmatter })` for every other request below `/api/inline-edit/`. You choose the routes and apply page-specific rules (which file types, whose pages: `editor.roles`, `pageFrontmatter(sourcePath)`); return 404 for a path you do not serve. Fire `onPageUpdate` with `actor: editor.username` after a write.

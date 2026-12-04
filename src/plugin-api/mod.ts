@@ -38,3 +38,12 @@ export type { PluginApp, PluginRouteContext, PluginRouteHandler } from "./app.ts
 export type { PluginRuntime } from "./runtime.ts";
 export type { PluginEditorResolution } from "../auth/editor.ts";
 export { type DuneErrorCode, isDuneError } from "./errors.ts";
+export { AuthoringError, isAuthoringError } from "../authoring/types.ts";
+export type {
+  AddedMedia,
+  AuthoringEditor,
+  BoundAuthoring,
+  CreatedPage,
+  NewPageInput,
+  PluginAuthoring,
+} from "../authoring/types.ts";

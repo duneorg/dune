@@ -12,6 +12,7 @@
  */
 
 import { App, staticFiles } from "fresh";
+import { bindAuthoring } from "../authoring/mod.ts";
 import { captureHandlerSocketAddr, copySocketAddr } from "../security/rate-limit.ts";
 import type { BootstrapResult } from "./bootstrap.ts";
 import type { DuneAuthSystem } from "../auth/authz.ts";
@@ -500,6 +501,7 @@ export async function createDuneApp(
       editor: resolved.editor,
       path: new URL(fc.req.url).pathname.slice("/api/inline-edit/".length),
       pageFrontmatter,
+      authoring: bindAuthoring(ctx.authoring, () => ctx.pluginEditorResolver!(fc.req)),
     });
     // A successful write changed a page. Rebuild before answering, so a reload
     // right after the save shows it (the engine caches loaded pages until then).

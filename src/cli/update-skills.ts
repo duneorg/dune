@@ -143,6 +143,58 @@ export async function copySkillFiles(
   return { installed, skipped, failed };
 }
 
+/** The skill files bundled with this core: name → content. */
+async function bundledSkills(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const url = import.meta.url;
+  if (url.startsWith("file://")) {
+    const dir = resolve(dirname(fromFileUrl(url)), "../../skills");
+    try {
+      for await (const e of Deno.readDir(dir)) {
+        if (e.isFile && e.name.endsWith(".md")) {
+          out.set(e.name, await Deno.readTextFile(join(dir, e.name)));
+        }
+      }
+    } catch { /* no bundled skills directory */ }
+    return out;
+  }
+  const base = new URL("../../skills/", url).href;
+  for (const name of KNOWN_SKILL_FILES) {
+    try {
+      const res = await fetch(base + name);
+      if (res.ok) out.set(name, await res.text());
+      else await res.body?.cancel();
+    } catch { /* offline: nothing to compare */ }
+  }
+  return out;
+}
+
+/**
+ * Skill files in a site's `.claude/skills` that differ from, or are missing
+ * next to, the ones bundled with the installed core. Empty when the site has
+ * installed no Dune skills (it never opted in) or they are current.
+ */
+export async function staleSkillFiles(root: string): Promise<string[]> {
+  const targetDir = join(resolve(root), ".claude", "skills");
+  const bundled = await bundledSkills();
+  const installed = new Map<string, string>();
+  try {
+    for await (const e of Deno.readDir(targetDir)) {
+      if (e.isFile && bundled.has(e.name)) {
+        installed.set(e.name, await Deno.readTextFile(join(targetDir, e.name)));
+      }
+    }
+  } catch {
+    return [];
+  }
+  if (installed.size === 0) return [];
+  const stale: string[] = [];
+  for (const [name, content] of bundled) {
+    if (installed.get(name) !== content) stale.push(name);
+  }
+  return stale.sort();
+}
+
 export async function updateSkillsCommand(
   root: string,
   options: UpdateSkillsOptions = {},

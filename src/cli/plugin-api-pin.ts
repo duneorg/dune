@@ -6,4 +6,4 @@
  * @module
  */
 
-export const PLUGIN_API_SPECIFIER = "jsr:@dune/plugin-api@2.1.0";
+export const PLUGIN_API_SPECIFIER = "jsr:@dune/plugin-api@2.2.0";
