@@ -30,6 +30,7 @@
 
 import { join } from "@std/path";
 import { checkLockfileStaleness } from "./lockfile.ts";
+import { staleSkillFiles } from "./update-skills.ts";
 import { DOCTOR_REPORT_ENV, type DoctorReport } from "../plugin-api/doctor-report.ts";
 import { describeConflict } from "../plugin-api/capabilities.ts";
 import { formatNpmCacheMismatchError, isNpmCacheMismatchError } from "./npm-cache-error.ts";
@@ -41,6 +42,7 @@ export interface DoctorFinding {
     | "npm-cache"
     | "lockfile"
     | "boot"
+    | "skills"
     | "capabilities"
     | "access";
   /** `info` is context for the reader and never fails the run. */
@@ -78,6 +80,22 @@ async function checkLockfile(root: string): Promise<DoctorFinding[]> {
     }];
   }
   return [];
+}
+
+/**
+ * Agent skills installed in `.claude/skills` are copies. A site that
+ * installed them once and upgraded core since has agents writing against an
+ * older API (a stale copy once led a site to reimplement `resolveEditor`).
+ */
+async function checkSkills(root: string): Promise<DoctorFinding[]> {
+  const stale = await staleSkillFiles(root);
+  if (stale.length === 0) return [];
+  return [{
+    category: "skills",
+    severity: "warning",
+    message: `.claude/skills is out of date with this version of Dune (${stale.join(", ")}). ` +
+      "Run `dune update:skills`.",
+  }];
 }
 
 /**
@@ -346,6 +364,7 @@ export async function runDoctorChecks(
   const findings: DoctorFinding[] = [
     ...evaluateDenoVersion(Deno.version.deno),
     ...await checkLockfile(root),
+    ...await checkSkills(root),
     ...await checkResolution(root),
   ];
   if (opts.boot) {

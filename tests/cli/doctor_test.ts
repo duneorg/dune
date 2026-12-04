@@ -267,3 +267,17 @@ Deno.test(
     }
   },
 );
+
+Deno.test("runDoctorChecks: warns when .claude/skills is older than the installed core", async () => {
+  const root = await Deno.makeTempDir({ prefix: "dune_doctor_skills_" });
+  try {
+    await Deno.mkdir(join(root, ".claude", "skills"), { recursive: true });
+    await Deno.writeTextFile(join(root, ".claude", "skills", "dune-auth.md"), "old");
+    const findings = await runDoctorChecks(root);
+    const f = findings.find((x) => x.category === "skills");
+    assertEquals(f?.severity, "warning");
+    assertStringIncludes(f!.message, "dune update:skills");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

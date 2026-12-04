@@ -14,6 +14,7 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 ### Added
 
 - **`PluginRuntime.authoring`: add pages and files on behalf of an editor (#228).** `createPage`, `setPublished`, `addMedia`, `removeMedia` and `run` take the result of `runtime.resolveEditor()` and apply the permission (`pages.create`, `pages.update`, `media.upload`, `media.delete`), the author rule (an author changes only pages they created), the file types the site serves, a size limit (`system.content.max_upload_mb`, default 25), unique names, the page hooks with the editor as actor, and the rebuild. New pages are drafts unless `published: true`. Writes run one after another. `@dune/plugin-api` 2.2.0 carries the types and `AuthoringError`; core pins it.
+- **`dune doctor` warns when `.claude/skills` is older than the installed core.** A site that installed the agent skills once and upgraded since has agents writing against an old API. The warning lists the stale files and points to `dune update:skills`; sites that never installed skills are not flagged. The plugin-authoring skill gains a `runtime.authoring` section.
 
 ## [0.37.4] — 2026-12-03
 
