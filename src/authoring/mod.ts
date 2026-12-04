@@ -75,6 +75,35 @@ function splitFile(src: string): { fm: Record<string, unknown>; body: string } |
 const render = (fm: Record<string, unknown>, body: string) =>
   `---\n${stringifyYaml(fm).trimEnd()}\n---\n${body}`;
 
+/**
+ * Change only the `published:` line of the frontmatter text, so comments, quoting and
+ * date formats elsewhere stay as written. Inserts the line when the key is absent.
+ * `null` when the text has no frontmatter block, or the key is there in a form a line
+ * edit cannot safely touch (quoted key, multi-line value): the caller re-renders then.
+ */
+export function editPublishedLine(
+  text: string,
+  published: boolean,
+  hasKey: boolean,
+): string | null {
+  const m = text.match(/^(---\r?\n)([\s\S]*?)(\r?\n---)(?=\r?\n|$)/);
+  if (!m) return null;
+  const eol = m[1].endsWith("\r\n") ? "\r\n" : "\n";
+  const block = m[2];
+  const line = /^published:[ \t]*(?:[^\r\n#]*?)([ \t]+#[^\r\n]*)?(?=\r?$)/m;
+  let next: string;
+  if (line.test(block)) {
+    // A value that continues on the next indented line is not a single-line edit.
+    if (/^published:[ \t]*(?:[|>][^\r\n]*)?\r?\n[ \t]+\S/m.test(block)) return null;
+    next = block.replace(line, (_all, comment) => `published: ${published}${comment ?? ""}`);
+  } else if (hasKey) {
+    return null;
+  } else {
+    next = `${block}${block === "" ? "" : eol}published: ${published}`;
+  }
+  return m[1] + next + m[3] + text.slice(m[0].length);
+}
+
 /** Create the write service of a site. */
 export function createAuthoring(deps: AuthoringDeps): PluginAuthoring {
   const { engine, hooks, config } = deps;
@@ -224,7 +253,7 @@ export function createAuthoring(deps: AuthoringDeps): PluginAuthoring {
         throw new AuthoringError("published must be true or false");
       }
       return await write(async () => {
-        const { page, parts } = await readPage(sourcePath);
+        const { page, parts, text } = await readPage(sourcePath);
         if (!parts) {
           throw new AuthoringError(
             "Only Markdown pages with valid frontmatter can be published here",
@@ -232,8 +261,12 @@ export function createAuthoring(deps: AuthoringDeps): PluginAuthoring {
         }
         ownedBy(who, parts.fm);
         if (parts.fm.published !== published) {
+          const edited = editPublishedLine(text, published, "published" in parts.fm);
           parts.fm.published = published;
-          await storage.write(at(page.sourcePath), render(parts.fm, parts.body));
+          await storage.write(
+            at(page.sourcePath),
+            edited ?? render(parts.fm, parts.body),
+          );
         }
         return { page, published };
       }).then(({ page, published }) => {

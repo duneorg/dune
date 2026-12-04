@@ -5,7 +5,11 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { dirname, join } from "@std/path";
 import { bootstrap } from "../../src/runtime/bootstrap.ts";
-import { type AuthoringEditor, AuthoringError } from "../../src/authoring/mod.ts";
+import {
+  type AuthoringEditor,
+  AuthoringError,
+  editPublishedLine,
+} from "../../src/authoring/mod.ts";
 import type { DunePlugin } from "../../src/hooks/types.ts";
 
 const opts = { sanitizeOps: false, sanitizeResources: false };
@@ -230,6 +234,47 @@ Deno.test(
     });
   },
 );
+
+Deno.test(
+  "setPublished: changes only the published line of a hand-written page",
+  opts,
+  async () => {
+    await withSite(async (ctx, root) => {
+      const path = "03.hand/default.md";
+      await Deno.mkdir(join(root, "content", "03.hand"), { recursive: true });
+      const original =
+        "---\n# keep this comment\ntitle: 'Hand written'\ndate: 2026-01-05\npublished: true # live\ntags: [a,   b]\n---\n\nBody\n";
+      await Deno.writeTextFile(join(root, "content", path), original);
+      await ctx.engine.rebuild();
+      await ctx.authoring.setPublished(who("editor"), path, false);
+      assertEquals(
+        await read(root, path),
+        original.replace("published: true # live", "published: false # live"),
+      );
+
+      // No published key: the line is added, nothing else moves.
+      const bare = "---\n# c\ntitle: 'Bare'\n---\n\nB\n";
+      await Deno.mkdir(join(root, "content", "04.bare"), { recursive: true });
+      await Deno.writeTextFile(join(root, "content", "04.bare", "default.md"), bare);
+      await ctx.engine.rebuild();
+      await ctx.authoring.setPublished(who("editor"), "04.bare/default.md", false);
+      assertEquals(
+        await read(root, "04.bare/default.md"),
+        "---\n# c\ntitle: 'Bare'\npublished: false\n---\n\nB\n",
+      );
+    });
+  },
+);
+
+Deno.test("editPublishedLine: falls back to null where a line edit is not safe", () => {
+  assertEquals(editPublishedLine("no frontmatter", true, false), null);
+  assertEquals(editPublishedLine('---\n"published": true\n---\nx', false, true), null);
+  assertEquals(editPublishedLine("---\npublished:\n  - a\n---\nx", false, true), null);
+  assertEquals(
+    editPublishedLine("---\r\ntitle: A\r\npublished: true\r\n---\r\nx", false, true),
+    "---\r\ntitle: A\r\npublished: false\r\n---\r\nx",
+  );
+});
 
 Deno.test("setPublished: an author only on a page they created", opts, async () => {
   await withSite(async (ctx) => {
