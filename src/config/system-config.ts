@@ -32,6 +32,11 @@ export interface SystemConfig {
      */
     incremental_index?: boolean;
     /**
+     * Largest file, in megabytes, that an editor can add to a page from the site
+     * (`PluginRuntime.authoring.addMedia`). Default: 25.
+     */
+    max_upload_mb?: number;
+    /**
      * Roles permitted to create or edit `.mdx` pages. MDX expressions and
      * imports run on the server, so treat this like `allow_tsx_format`.
      * Default: `["admin"]`. Set to `[]` to disable MDX editing.

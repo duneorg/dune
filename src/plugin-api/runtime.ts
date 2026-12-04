@@ -29,6 +29,7 @@ import type { DuneAuthSystem } from "../auth/authz.ts";
 import type { PluginEditorResolution } from "../auth/editor.ts";
 import type { JobScheduler } from "../jobs/mod.ts";
 import type { BootstrapResult } from "../runtime/bootstrap.ts";
+import type { PluginAuthoring } from "../authoring/types.ts";
 
 /** The booted site, as a plugin sees it. See the module documentation. */
 export interface PluginRuntime {
@@ -56,6 +57,13 @@ export interface PluginRuntime {
   readonly sections: SectionRegistry;
   /** The authorisation system; absent when authz is not enabled. */
   readonly authz?: DuneAuthSystem;
+  /**
+   * Add pages and files on behalf of an editor: create a page, publish it, store or
+   * remove a file, or run a write of your own. Each takes the result of
+   * `resolveEditor()` and applies the permission, the author rule, file types and
+   * size, naming, the page hooks and the rebuild. See {@link PluginAuthoring}.
+   */
+  readonly authoring: PluginAuthoring;
   /**
    * Who is editing this request, for a plugin route that changes content: a site
    * login user or the `editor.session` provider's user who holds `pages.update`.
@@ -102,6 +110,7 @@ export function createPluginRuntime(boot: BootstrapResult): PluginRuntime {
     submissions: boot.submissions,
     sections: boot.sections,
     authz: boot.authz,
+    authoring: boot.authoring,
     resolveEditor: (req: Request) =>
       boot.pluginEditorResolver?.(req) ??
         Promise.resolve({ ok: false, status: 401 } as const),
