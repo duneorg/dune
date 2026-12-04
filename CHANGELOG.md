@@ -11,6 +11,16 @@ split, begin at v1.0.0 — see [VERSIONING.md](VERSIONING.md) for exactly what
 
 ## [Unreleased]
 
+## [0.37.5] — 2026-12-05
+
+### Upgrading from 0.37.4
+
+Check these before upgrading an existing site.
+
+- **Companion release:** `@dune/plugin-inline-edit` 3.3.0 adds the buttons that use `runtime.authoring` (add a page, attach a file, publish) and requires this core. Core 0.37.5 pins `@dune/plugin-api` 2.2.0, whose `MIN_CORE_VERSION` is `0.37.5`; a plugin pinned to 2.2.0 is skipped on an older core. Refresh plugin versions with `dune plugin:update`.
+- **No change for existing sites.** Nothing is added to the editing bar until a plugin that uses `runtime.authoring` is installed. `system.content.max_upload_mb` (default 25) only limits files added through it.
+- **Sites with their own add-page or attachment plugin** can switch to `runtime.authoring` to get the permission, ownership, naming and rebuild rules in one place; nothing forces it.
+
 ### Added
 
 - **`PluginRuntime.authoring`: add pages and files on behalf of an editor (#228).** `createPage`, `setPublished`, `addMedia`, `removeMedia` and `run` take the result of `runtime.resolveEditor()` and apply the permission (`pages.create`, `pages.update`, `media.upload`, `media.delete`), the author rule (an author changes only pages they created), the file types the site serves, a size limit (`system.content.max_upload_mb`, default 25), unique names, the page hooks with the editor as actor, and the rebuild. New pages are drafts unless `published: true`. Writes run one after another. `@dune/plugin-api` 2.2.0 carries the types and `AuthoringError`; core pins it.
